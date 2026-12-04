@@ -4,6 +4,7 @@
  */
 import { Router } from 'express'
 import { dbState } from '../config/db.js'
+import authRoutes from './auth.routes.js'
 
 const router = Router()
 
@@ -12,5 +13,8 @@ router.get('/health', (req, res) => {
   const database = dbState()
   res.status(database === 'connected' ? 200 : 503).json({ status: database === 'connected' ? 'ok' : 'degraded', database })
 })
+
+router.use('/auth', authRoutes) // Abdulrahman: register, login, profile
+
 
 export default router
