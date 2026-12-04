@@ -26,6 +26,10 @@ function toAppError(err) {
   if (err instanceof mongoose.Error.CastError) {
     return AppError.badRequest(`Invalid value for ${err.path}.`, { [err.path]: 'This value is not valid.' })
   }
+  // Someone else saved the same record after we loaded it (optimistic concurrency).
+  if (err instanceof mongoose.Error.VersionError) {
+    return AppError.conflict('This record was just changed by someone else. Reload it and try again.')
+  }
   // Unique index violation, e.g. an email that is already registered.
   if (err?.code === 11000) {
     const field = Object.keys(err.keyPattern ?? err.keyValue ?? {}).at(-1) ?? 'form'
