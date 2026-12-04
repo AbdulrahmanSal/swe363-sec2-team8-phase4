@@ -16,3 +16,14 @@ _Fill in per the earlier submissions._
 | Ibrahim Alrashaid | ChatGPT / Codex | Read the task distribution; implemented the six React admin pages (S17, S18, S20–S23), the admin adapter, UI components, validators, KFUPM green styles, tests, mobile design references and handoff documentation; troubleshooting, testing and formatting were also AI-assisted. The earlier desktop Figma-reference SVG exports and their fixes were AI-assisted too. | `src/pages/admin/*` (S17, S18, S20–S23), `src/features/admin/*`, `src/demo/*`, `tests/*`, `design/mobile/*`, `design/FIGMA_HANDOFF.md`, `docs/*` |
 
 > Each member adds their own row. AI coding assistants (GitHub Copilot, Cursor, Claude Code, etc.), including autocomplete suggestions, must be declared. Every member must be able to explain the code they committed.
+
+## Phase 5 – Back-End
+
+| Member | AI tool | Used for | Files affected |
+|---|---|---|---|
+| Abdulrahman Maashi | Claude (claude.ai) | Back-end foundation in `server/`: Express app setup, MongoDB connection and env config, Mongoose models for all Phase 4 collections, register/login with bcrypt and JWT plus role checks, validation and error-handling middleware, the seed script from the Phase 4 demo data, the requests API (orders, barber bookings, laundry, status changes, rescheduling) reusing `src/utils/requestStatus.js` and `src/utils/booking.js`, unit and API tests, and the README back-end setup and API documentation. The database connection string and JWT secret were never shared with the AI tool. | `server/**`, `README.md` (Back-end API section), `eslint.config.js`, `vite.config.js`, `AI_USAGE.md` |
+| Mohammed Shublaq | _Tool name, or "No AI tools used"_ | | |
+| Khaled Alanazi | _Tool name, or "No AI tools used"_ | | |
+| Ibrahim Alrashaid | _Tool name, or "No AI tools used"_ | | |
+
+> Each member fills in their own row. Never paste database connection strings, API keys or `.env` content into AI tools or into the conversation logs; redact them as `[REDACTED]`.
