@@ -52,8 +52,7 @@ export function errorHandler(err, req, res, next) {
 
   const body = { code: appError.code, message: appError.message }
   if (appError.fields) body.fields = appError.fields
-  // In development also return the real reason for a 500, to speed up debugging.
-  if (appError.status >= 500 && !env.isProduction && appError.original) body.detail = appError.original.message
+  // The real reason for a 500 is only printed in the server log, never sent to the client.
 
   res.status(appError.status).json({ error: body })
 }
