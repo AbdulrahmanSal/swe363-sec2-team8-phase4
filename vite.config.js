@@ -9,5 +9,7 @@ export default defineConfig({
     environment: 'jsdom',
     setupFiles: ['./tests/setup.js'],
     globals: true,
+    // The back-end has its own tests and dependencies: run them with `npm test` inside server/.
+    exclude: ['**/node_modules/**', 'server/**'],
   },
 })
