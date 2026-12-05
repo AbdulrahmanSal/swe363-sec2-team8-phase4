@@ -1,11 +1,10 @@
 import { useState } from 'react'
 import { useAuth } from '../../context/AuthContext.jsx'
-import { useData } from '../../context/DataContext.jsx'
 import { passwordProblem } from '../../utils/validation.js'
 import { PageHeader, FormField, ErrorSummary, StatusBadge, useToast } from '../../components/common/index.js'
 
 function ProfileForm({ user }) {
-  const { update } = useData()
+  const { updateName, changePassword } = useAuth()
   const toast = useToast()
   const [values, setValues] = useState({ name: user.name, current: '', password: '', confirm: '' })
   const [errors, setErrors] = useState({})
@@ -15,11 +14,12 @@ function ProfileForm({ user }) {
     event.preventDefault()
     if (saving) return
     const problems = {}
-    if (!values.name.trim()) problems.name = 'Name cannot be blank.'
+    const name = values.name.trim()
+    if (!name) problems.name = 'Name cannot be blank.'
+    else if (name.length > 80) problems.name = 'Keep your name under 80 characters.'
     const changingPassword = Boolean(values.current || values.password || values.confirm)
     if (changingPassword) {
       if (!values.current) problems.current = 'Enter your current password.'
-      else if (values.current !== user.password) problems.current = 'The current password is incorrect.'
       const passwordError = passwordProblem(values.password)
       if (passwordError) problems.password = passwordError
       else if (values.password === values.current) problems.password = 'Choose a password different from the current one.'
@@ -30,11 +30,28 @@ function ProfileForm({ user }) {
     if (Object.keys(problems).length) { setValues(previous => ({ ...previous, current: '', password: '', confirm: '' })); return }
     setSaving(true)
     try {
-      // One hook update saves name and password together, avoiding one save overwriting the other.
-      await Promise.resolve(update('users', user.id, { name: values.name.trim(), ...(changingPassword ? { password: values.password } : {}) }))
-      setValues(previous => ({ ...previous, name: previous.name.trim(), current: '', password: '', confirm: '' }))
+      if (changingPassword) {
+        const result = await changePassword(values)
+        if (!result.ok) {
+          setErrors(result.errors)
+          return
+        }
+      }
+
+      if (name !== user.name) {
+        const result = await updateName(name)
+        if (!result.ok) {
+          setErrors({ ...result.errors, ...(changingPassword ? { form: 'Password changed. Your name could not be saved. Try again with the password fields blank.' } : {}) })
+          return
+        }
+      }
+
+      setValues(previous => ({ ...previous, name }))
       toast('Account profile saved.')
-    } finally { setSaving(false) }
+    } finally {
+      setValues(previous => ({ ...previous, current: '', password: '', confirm: '' }))
+      setSaving(false)
+    }
   }
   return <section className="panel"><form onSubmit={submit} noValidate aria-busy={saving}>
     <ErrorSummary errors={errors} /><div className="formgrid"><FormField label="Full name" name="name" autoComplete="name" value={values.name} onChange={change('name')} error={errors.name} required /><FormField label="Email address" type="email" value={user.email} readOnly /></div>
