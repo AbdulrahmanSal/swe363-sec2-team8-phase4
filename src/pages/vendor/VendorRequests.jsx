@@ -1,5 +1,5 @@
 import { useSearchParams } from 'react-router-dom'
-import { listBusinessRequests } from '../../api/vendor.js'
+import { listRequests } from '../../api/requests.js'
 import { useAuth } from '../../context/AuthContext.jsx'
 import useApi from '../../hooks/useApi.js'
 import RequestTable from './RequestTable.jsx'
@@ -36,7 +36,7 @@ export default function VendorRequests() {
   const type = params.get('type') || 'all'
   const status = params.get('status') || 'all'
   const isVendor = role === 'vendor' && Boolean(ownVendor)
-  const result = useApi((signal) => (isVendor ? listBusinessRequests(toQuery(type, status), signal) : null), [isVendor, ownVendor?.id, type, status])
+  const result = useApi((signal) => (isVendor ? listRequests(toQuery(type, status), signal) : null), [isVendor, ownVendor?.id, type, status])
 
   if (!isVendor) {
     return <AccessRestricted message="Sign in with a vendor representative account to see customer requests." />

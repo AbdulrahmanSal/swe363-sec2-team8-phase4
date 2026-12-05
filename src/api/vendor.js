@@ -15,9 +15,8 @@ export const setOpen = (isOpen) => apiFetch('/vendor/status', { method: 'PATCH',
 // S12 dashboard: { vendor, counts, recent }
 export const getDashboard = (signal) => apiFetch('/vendor/dashboard', { signal })
 
-// S15 customer requests: the requests API returns only this business's requests for a vendor.
-// query: { type, status, group, page, limit } → { requests, page, limit, total, counts }
-export const listBusinessRequests = (query, signal) => apiFetch('/requests', { query, signal })
+// S15 customer requests use listRequests() from src/api/requests.js: for a vendor, GET /api/requests
+// returns only their business's requests.
 
 // S14 offerings
 export const getOfferings = (signal) => apiFetch('/vendor/offerings', { signal })
