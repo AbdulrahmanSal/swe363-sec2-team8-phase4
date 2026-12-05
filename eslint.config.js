@@ -4,7 +4,7 @@ import reactHooks from 'eslint-plugin-react-hooks'
 import reactRefresh from 'eslint-plugin-react-refresh'
 
 export default [
-  { ignores: ['dist'] },
+  { ignores: ['dist', 'server/node_modules'] },
   {
     files: ['**/*.{js,jsx}'],
     languageOptions: {
@@ -26,5 +26,10 @@ export default [
       'no-unused-vars': ['error', { varsIgnorePattern: '^[A-Z_]' }],
       'react-refresh/only-export-components': ['warn', { allowConstantExport: true }],
     },
+  },
+  // Back-end (Phase 5): Node.js globals such as process instead of browser ones.
+  {
+    files: ['server/**/*.js'],
+    languageOptions: { globals: { ...globals.node } },
   },
 ]

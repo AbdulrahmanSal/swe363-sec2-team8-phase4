@@ -7,7 +7,8 @@ KFUPM Mall Hub is a web application for students and faculty visiting the KFUPM 
 Vendor representatives keep their business information, offerings, and offers up to date and manage incoming requests. Mall administrators manage vendors, publish official content and match schedules, and review club event submissions.
 
 > **Course:** SWE 363 – Web Engineering, Section 02 · **Team 8** · King Fahd University of Petroleum & Minerals
-> **Phase 4:** Front-end prototype (React). All data is mock data stored in the browser; the real backend comes in Phase 5.
+> **Phase 4:** Front-end prototype (React) with mock data stored in the browser.
+> **Phase 5:** Back-end REST API with Node.js, Express and MongoDB in [`server/`](./server) — see [Back-end API (Phase 5)](#back-end-api-phase-5).
 
 - **Live website:** [Open KFUPM Mall Hub](https://subtle-profiterole-05f7df.netlify.app)
 - **Figma wireframe reference:** [View all 29 reference screens](https://www.figma.com/design/LXZZ5UKtUAEnlxZKBj4dk6/KFUPM-Mall-Hub?node-id=0-1) (exported screens are also in [`design/screens`](./design/screens))
@@ -22,6 +23,7 @@ The Figma file contains static desktop wireframes covering the main application 
 - [Tech stack](#tech-stack)
 - [Getting started](#getting-started)
 - [Usage](#usage)
+- [Back-end API (Phase 5)](#back-end-api-phase-5)
 - [Project structure](#project-structure)
 - [Team](#team)
 - [Contributing workflow](#contributing-workflow)
@@ -50,6 +52,11 @@ The app has 23 screens (S01–S23), matching the wireframes from Phase 3. Open `
 | [React Router](https://reactrouter.com/) | Page routing |
 | Plain CSS with CSS variables | Styling and responsive layout (class names match the Figma reference) |
 | [ESLint](https://eslint.org/) | Code linting |
+| [Node.js](https://nodejs.org/) + [Express 5](https://expressjs.com/) | Back-end REST API (`server/`) |
+| [MongoDB](https://www.mongodb.com/) (Atlas) + [Mongoose](https://mongoosejs.com/) | Database and schemas |
+| [JSON Web Tokens](https://github.com/auth0/node-jsonwebtoken) + [bcrypt](https://github.com/dcodeIO/bcrypt.js) | Login tokens and password hashing |
+| [Zod](https://zod.dev/) | Request validation |
+| [Vitest](https://vitest.dev/) + [Supertest](https://github.com/ladjs/supertest) | Front-end and API tests |
 
 ## Getting started
 
@@ -163,6 +170,341 @@ After all team work is merged, connect the GitHub repository to Netlify, choose 
 
 Test the live homepage and a direct deep link in a separate browser session. Add the actual live URL and view-only Figma URL at the top of this README. A design reference link is still required even when a separate high-fidelity UI design is skipped.
 
+## Back-end API (Phase 5)
+
+The back-end lives in [`server/`](./server): a REST API built with **Node.js + Express 5**, storing data in **MongoDB** (Atlas or local) through **Mongoose**. It has its own `package.json`, so it is installed and run separately from the React app.
+
+### Back-end setup
+
+**Prerequisites:** Node.js 20.19+ (22 LTS recommended) and a MongoDB database — a free [MongoDB Atlas](https://www.mongodb.com/resources/products/platform/mongodb-atlas-tutorial) cluster or a local `mongod`.
+
+```bash
+# 1. From the repository root, install the back-end dependencies
+cd server
+npm install
+
+# 2. Create your environment file and fill in the values (see the table below)
+cp .env.example .env
+
+# 3. Load the Phase 4 demo data into your database (deletes existing data in these collections)
+npm run seed
+
+# 4. Start the API (restarts on file changes)
+npm run dev
+```
+
+The API runs on `http://localhost:5000/api`. Check it with `curl http://localhost:5000/api/health`, which answers `{"status":"ok","database":"connected"}`.
+
+**Atlas checklist:** create a database user, add your IP under *Network Access*, then copy the connection string from *Connect → Drivers* and add the database name before the `?` (for example `.../kfupm-mall?retryWrites=true&w=majority`).
+
+> Deploy the API from the **whole repository** (with `server` as the working directory): it imports the shared status and booking rules from `src/utils/`, so the front end and the API always follow the same rules.
+
+### Back-end environment variables
+
+All variables go in `server/.env`, which Git ignores. **Never commit `.env` or paste the connection string or secret into chats, AI tools or screenshots.**
+
+| Variable | Required | Example | Purpose |
+|---|---|---|---|
+| `MONGODB_URI` | Yes | `mongodb+srv://<user>:<password>@<cluster>/kfupm-mall?retryWrites=true&w=majority` | MongoDB connection string |
+| `JWT_SECRET` | Yes | output of `node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"` | Signs login tokens (at least 32 characters in production) |
+| `JWT_EXPIRES_IN` | No | `1d` (default) | How long a login token stays valid |
+| `PORT` | No | `5000` (default) | Port the API listens on |
+| `CLIENT_ORIGIN` | No | `http://localhost:5173` (default) | Front-end URL(s) allowed by CORS, comma-separated |
+| `NODE_ENV` | No | `development` (default) / `production` | Logging style; `npm run seed` refuses to run in production without `--force` |
+| `BCRYPT_ROUNDS` | No | `10` (default) | Password hashing cost |
+
+The front end reads the API address from `VITE_API_URL` in the root `.env` (see the root `.env.example`).
+
+### Back-end scripts (run inside `server/`)
+
+| Command | What it does |
+|---|---|
+| `npm run dev` | Starts the API and restarts it when a file changes |
+| `npm start` | Starts the API (production) |
+| `npm run seed` | Resets the database to the Phase 4 demo data (same accounts, password `Demo1234`) |
+| `npm test` | Runs the unit and API tests. API tests use an in-memory MongoDB that is downloaded on the first run (about 100 MB); set `MONGODB_TEST_URI=mongodb://127.0.0.1:27017` to use a local server instead. Your real `MONGODB_URI` is never touched |
+
+### Back-end structure
+
+```
+server/
+├── src/
+│   ├── config/        # env.js (reads .env once), db.js (MongoDB connection)
+│   ├── models/        # Mongoose schemas, one file per collection; index.js exports them all
+│   ├── validators/    # Zod schemas for request bodies, params and queries
+│   ├── middleware/    # auth.js (requireAuth, requireRole, requireClubRep), validate.js, errorHandler.js
+│   ├── services/      # Business logic (request.service.js)
+│   ├── controllers/   # Thin HTTP handlers: read req.valid, call a service, send JSON
+│   ├── routes/        # One router per area; routes/index.js mounts them under /api
+│   ├── shared/        # rules.js: re-exports the Phase 4 rules from src/utils/ (single source of truth)
+│   ├── seed/          # Demo data loader (npm run seed)
+│   ├── utils/         # AppError, JWT helpers
+│   ├── app.js         # Builds the Express app (used by server.js and the tests)
+│   └── server.js      # Entry point: check env, connect to MongoDB, listen
+├── tests/             # unit/ (no database) and api/ (supertest + in-memory MongoDB)
+├── .env.example
+└── package.json
+```
+
+**Data model.** One collection per Phase 4 record type: `users`, `vendors`, `categories`, `offerings`, `offers`, `announcements`, `matches`, `events`, `activities`, `requests` and `counters`. Field names match the shapes documented at the top of `src/data/mockData.js`, with these differences:
+
+- `id` is the MongoDB id (a 24-character string). References such as `vendorId`, `visitorId`, `categoryId` and `submittedBy` hold these ids.
+- Passwords are stored only as a bcrypt `passwordHash`, which never appears in responses.
+- Requests keep their readable number in `code` (`ORD-1001`, `APT-1009`, ...) and restaurant items use `offeringId` instead of `id`.
+- All three request types share the `requests` collection (Mongoose discriminators on `type`). A unique index stops two live bookings for the same barber slot, even if both arrive at the same moment.
+
+### Conventions for every endpoint
+
+- **Base URL:** `http://localhost:5000/api`. Bodies are JSON (`Content-Type: application/json`, max 100 KB).
+- **Authentication:** log in, then send the token on every protected request as `Authorization: Bearer <token>`.
+- **Dates** are ISO 8601 strings in UTC (`2026-12-06T11:00:00.000Z`), the same format as Phase 4. The front end shows them in Riyadh time.
+- **Errors** always have this shape. `fields` appears when specific inputs are wrong; its keys match the form field names, like the Phase 4 `errors` objects:
+
+```json
+{
+  "error": {
+    "code": "VALIDATION_ERROR",
+    "message": "Some fields are missing or not valid.",
+    "fields": { "email": "Enter a valid email address, for example name@kfupm.edu.sa." }
+  }
+}
+```
+
+| Status | `code` | When |
+|---|---|---|
+| 400 | `VALIDATION_ERROR` | Missing or invalid input, malformed JSON or id |
+| 401 | `UNAUTHORIZED` / `INVALID_CREDENTIALS` | No token, expired or invalid token, wrong email or password |
+| 403 | `FORBIDDEN` | Logged in, but the role is not allowed, or the vendor's business is not active |
+| 404 | `NOT_FOUND` | Unknown route or record, or a record that belongs to someone else |
+| 409 | `CONFLICT` | Duplicate value (email already registered, slot already booked) or a record changed by someone else at the same moment |
+| 413 | `PAYLOAD_TOO_LARGE` | Body over 100 KB |
+| 422 | `RULE_VIOLATION` | Valid input that a business rule refuses (vendor closed, item unavailable, status cannot change) |
+| 429 | `TOO_MANY_REQUESTS` | More than 20 login/register attempts in 15 minutes from one IP |
+| 500 | `INTERNAL_ERROR` | Unexpected server error (details only in the server log) |
+
+### API reference
+
+| Method | Path | Who | Description |
+|---|---|---|---|
+| GET | `/health` | Anyone | API and database status |
+| POST | `/auth/register` | Guest | Create a visitor account |
+| POST | `/auth/login` | Guest | Log in and get a token |
+| GET | `/auth/me` | Logged in | Current user (and business for vendors) |
+| PATCH | `/auth/me` | Logged in | Change display name |
+| PATCH | `/auth/me/password` | Logged in | Change password |
+| POST | `/requests/orders` | Visitor | Place a restaurant pickup order |
+| POST | `/requests/appointments` | Visitor | Book a barber appointment |
+| POST | `/requests/laundry` | Visitor | Request a laundry pickup |
+| GET | `/requests/barber-slots` | Logged in | A barbershop's slots for one day |
+| GET | `/requests` | Logged in | List requests (own / business's / all for admins) |
+| GET | `/requests/:id` | Logged in | One request, by id or code |
+| PATCH | `/requests/:id/status` | Visitor, vendor | Cancel, accept, reject, advance |
+| PATCH | `/requests/:id/reschedule` | Visitor | Move a barber appointment |
+
+#### `POST /api/auth/register`
+
+Creates a **visitor** account (vendor and admin accounts are created by an administrator, never here; a `role` in the body is ignored). Rules: name required (max 80), valid email not already registered, password of 8–72 characters with at least one letter and one number, `confirm` equal to `password`.
+
+```bash
+curl -X POST http://localhost:5000/api/auth/register \
+  -H "Content-Type: application/json" \
+  -d '{"name":"Omar Saleh","email":"omar@kfupm.edu.sa","password":"Secret123","confirm":"Secret123"}'
+```
+
+`201 Created`
+
+```json
+{
+  "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
+  "user": { "id": "6752a1f0c2a4b9e1d0a1b2c3", "name": "Omar Saleh", "email": "omar@kfupm.edu.sa", "role": "visitor", "club": "", "createdAt": "2026-12-05T10:00:00.000Z", "updatedAt": "2026-12-05T10:00:00.000Z" }
+}
+```
+
+Errors: `400` with `fields` (`name`, `email`, `password`, `confirm`), `409` when the email exists.
+
+#### `POST /api/auth/login`
+
+```bash
+curl -X POST http://localhost:5000/api/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"email":"v3@demo.test","password":"Demo1234"}'
+```
+
+`200 OK` — vendor representatives also get their business:
+
+```json
+{
+  "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
+  "user": {
+    "id": "6752a1f0c2a4b9e1d0a1b2d1", "name": "Campus Barber Representative", "email": "v3@demo.test",
+    "role": "vendor", "club": "", "vendorId": "6752a1f0c2a4b9e1d0a1b2c7",
+    "vendor": { "id": "6752a1f0c2a4b9e1d0a1b2c7", "name": "Campus Barber", "type": "barber", "accountStatus": "active" }
+  }
+}
+```
+
+Errors: `401` `"The email or password is incorrect."` (same message for an unknown email, so accounts cannot be discovered); `403` when the vendor's business is pending, suspended or archived.
+
+#### `GET /api/auth/me` · `PATCH /api/auth/me` · `PATCH /api/auth/me/password`
+
+```bash
+curl http://localhost:5000/api/auth/me -H "Authorization: Bearer <token>"
+# → 200 { "user": { ... } }
+
+curl -X PATCH http://localhost:5000/api/auth/me -H "Authorization: Bearer <token>" \
+  -H "Content-Type: application/json" -d '{"name":"Ahmed O."}'
+# → 200 { "user": { ..., "name": "Ahmed O." } }   (email, role and club cannot be changed here)
+
+curl -X PATCH http://localhost:5000/api/auth/me/password -H "Authorization: Bearer <token>" \
+  -H "Content-Type: application/json" -d '{"current":"Demo1234","password":"NewPass123","confirm":"NewPass123"}'
+# → 200 { "message": "Password changed." }   400 with fields.current if the current password is wrong
+```
+
+A vendor whose business gets suspended is refused (`403`) on the next request, even with a valid token.
+
+#### Request objects
+
+Every request endpoint returns requests in this shape (the Phase 4 fields plus `code`, `vendor`, `visitor` and `actions`). `actions` lists what the current user can do now, computed by `getActions()` from `src/utils/requestStatus.js`, so the front end can draw the buttons from it.
+
+```json
+{
+  "id": "6752a1f0c2a4b9e1d0a1b2e9",
+  "code": "APT-1008",
+  "type": "barber",
+  "status": "Pending",
+  "vendorId": "6752a1f0c2a4b9e1d0a1b2c7",
+  "vendor": { "id": "6752a1f0c2a4b9e1d0a1b2c7", "name": "Campus Barber", "type": "barber", "location": "First floor, Shop 21" },
+  "visitorId": "6752a1f0c2a4b9e1d0a1b2c0",
+  "visitor": { "id": "6752a1f0c2a4b9e1d0a1b2c0", "name": "Ahmed Al Omar" },
+  "serviceId": "6752a1f0c2a4b9e1d0a1b2d8",
+  "serviceName": "Haircut",
+  "price": 30,
+  "slot": "2026-12-06T12:00:00.000Z",
+  "history": [{ "status": "Pending", "at": "2026-12-05T10:15:00.000Z", "by": "Ahmed Al Omar", "reason": "" }],
+  "createdAt": "2026-12-05T10:15:00.000Z",
+  "updatedAt": "2026-12-05T10:15:00.000Z",
+  "actions": [
+    { "action": "reschedule", "label": "Reschedule", "kind": "primary", "needsReason": false, "needsTime": false, "disabled": false },
+    { "action": "cancel", "label": "Cancel request", "kind": "danger", "needsReason": false, "needsTime": false, "disabled": false }
+  ]
+}
+```
+
+Type-specific fields: **restaurant** `items: [{ offeringId, name, price, qty }]`, `total` · **barber** `serviceId`, `serviceName`, `price`, `slot` · **laundry** `serviceId`, `serviceName`, `pickupLocation`, `preferredAt`, `confirmedAt` (set by the vendor), `notes`.
+
+#### `POST /api/requests/orders` (visitor)
+
+Send only menu item ids and quantities; names, prices and the total are taken from the database.
+
+```bash
+curl -X POST http://localhost:5000/api/requests/orders -H "Authorization: Bearer <token>" \
+  -H "Content-Type: application/json" \
+  -d '{"vendorId":"<Campus Bites id>","items":[{"offeringId":"<Chicken sandwich id>","qty":2},{"offeringId":"<Veggie wrap id>","qty":1}]}'
+```
+
+`201 Created` → `{ "request": { "code": "ORD-1008", "type": "restaurant", "status": "Pending", "items": [{ "offeringId": "...", "name": "Chicken sandwich", "price": 15, "qty": 2 }, { "offeringId": "...", "name": "Veggie wrap", "price": 12, "qty": 1 }], "total": 42, ... } }`
+
+Rules: 1–50 different items, each once, quantity 1–20. `422` if the business is not an active, open restaurant, or an item is removed, unavailable, from another vendor or has no price.
+
+#### `GET /api/requests/barber-slots?vendorId=<id>&date=YYYY-MM-DD`
+
+The day's 30-minute slots inside the barbershop's opening hours (dates are Riyadh dates). A slot is unavailable when it has passed or a Pending/Accepted appointment holds it.
+
+```json
+{
+  "vendorId": "6752a1f0c2a4b9e1d0a1b2c7",
+  "date": "2026-12-06",
+  "unavailableReason": "",
+  "slots": [
+    { "slot": "2026-12-06T07:00:00.000Z", "available": true },
+    { "slot": "2026-12-06T11:00:00.000Z", "available": false }
+  ]
+}
+```
+
+`unavailableReason` is non-empty when the shop is closed or inactive (booking will then be refused).
+
+#### `POST /api/requests/appointments` (visitor)
+
+```bash
+curl -X POST http://localhost:5000/api/requests/appointments -H "Authorization: Bearer <token>" \
+  -H "Content-Type: application/json" \
+  -d '{"vendorId":"<Campus Barber id>","serviceId":"<Haircut id>","slot":"2026-12-06T12:00:00.000Z"}'
+```
+
+`201 Created` → `{ "request": { "code": "APT-1008", "status": "Pending", "slot": "2026-12-06T12:00:00.000Z", ... } }`. The slot is held immediately. `422` with `fields.slot` if the time is outside opening hours, not on the 30-minute grid or in the past; `409` with `fields.slot` if someone else holds it.
+
+#### `POST /api/requests/laundry` (visitor)
+
+```bash
+curl -X POST http://localhost:5000/api/requests/laundry -H "Authorization: Bearer <token>" \
+  -H "Content-Type: application/json" \
+  -d '{"vendorId":"<Fresh Laundry id>","serviceId":"<Wash and fold id>","pickupLocation":"Building 22, reception","preferredAt":"2026-12-06T09:00:00.000Z","notes":"Two bags"}'
+```
+
+`201 Created` with `confirmedAt: null`. Rules: pickup location 1–120 characters, notes up to 300, preferred time in the future.
+
+#### `GET /api/requests`
+
+Visitors get their own requests, vendors their business's, administrators everyone's. Query parameters (all optional): `type` (`restaurant|barber|laundry`), `status` (e.g. `Pending`, `Ready for pickup`), `group` (`pending|active|completed|closed`), `page` (default 1), `limit` (1–100, default 20), and for admins `vendorId`. Newest first.
+
+```bash
+curl "http://localhost:5000/api/requests?group=active&limit=10" -H "Authorization: Bearer <token>"
+```
+
+```json
+{
+  "requests": [ { "code": "LAU-1004", "status": "Cleaning", "...": "..." }, { "code": "APT-1003", "status": "Accepted", "...": "..." } ],
+  "page": 1,
+  "limit": 10,
+  "total": 2,
+  "counts": { "pending": 1, "active": 2, "completed": 1, "closed": 0 }
+}
+```
+
+`counts` feeds the dashboard counters (S09, S12) and ignores the `status`/`group` filters.
+
+#### `GET /api/requests/:id`
+
+`:id` is the MongoDB id or the code (`ORD-1001`, any letter case). Returns `{ "request": { ... } }`. Someone else's request answers `404`, so its existence is not revealed.
+
+#### `PATCH /api/requests/:id/status` (visitor or vendor)
+
+| `action` | Who | Effect | Extra fields |
+|---|---|---|---|
+| `cancel` | Visitor | → Cancelled (orders only while Pending; appointments before they start; laundry before collection) | — |
+| `accept` | Vendor | Pending → Preparing / Accepted / Scheduled | `confirmedAt` (future ISO time) required for laundry |
+| `reject` | Vendor | Pending → Rejected | `reason` required |
+| `advance` | Vendor | Next status in the type's path (an appointment can be completed only after it starts) | — |
+| `vendor-cancel` | Vendor | → Cancelled | `reason` required |
+
+```bash
+curl -X PATCH http://localhost:5000/api/requests/LAU-1005/status -H "Authorization: Bearer <vendor token>" \
+  -H "Content-Type: application/json" -d '{"action":"accept","confirmedAt":"2026-12-06T13:30:00.000Z"}'
+```
+
+`200 OK` → `{ "request": { "code": "LAU-1005", "status": "Scheduled", "confirmedAt": "2026-12-06T13:30:00.000Z", "history": [..., { "status": "Scheduled", "by": "Fresh Laundry Representative", ... }] } }`
+
+Status paths (from `src/utils/requestStatus.js`): restaurant Pending → Preparing → Ready for pickup → Completed; barber Pending → Accepted → Completed; laundry Pending → Scheduled → Collected → Cleaning → Ready → Completed. Completed, Rejected and Cancelled are final. `422` when the action is not allowed now (with `fields.reason` or `fields.confirmedAt` when one is missing); `409` if someone changed the request at the same moment; `403` for administrators (read-only).
+
+#### `PATCH /api/requests/:id/reschedule` (visitor)
+
+```bash
+curl -X PATCH http://localhost:5000/api/requests/APT-1003/reschedule -H "Authorization: Bearer <token>" \
+  -H "Content-Type: application/json" -d '{"slot":"2026-12-06T14:00:00.000Z"}'
+```
+
+`200 OK`: the old slot is released, the new one held, the status returns to Pending and the history records `"Rescheduled from 6 Dec 2026, 14:00 to 6 Dec 2026, 17:00"`. Same slot errors as booking; `422` once the appointment has started or is final.
+
+### Adding a new API area (for teammates)
+
+1. **Model:** use the existing model in `server/src/models/` (all Phase 4 collections are there) or add one and export it from `models/index.js`.
+2. **Validator:** add a Zod schema in `server/src/validators/<area>.schemas.js` (reuse `objectId`, `text`, `isoDateTime` from `validators/common.js`).
+3. **Service + controller:** put the logic in `services/<area>.service.js`; throw `AppError.notFound(...)`, `AppError.unprocessable(...)` etc. instead of sending errors by hand. The controller only reads `req.valid` and sends JSON.
+4. **Route:** create `routes/<area>.routes.js` with `requireAuth`, `requireRole('vendor')`, `requireClubRep` and `validate({ body, params, query })` as needed, then mount it with one line in `routes/index.js`.
+5. **Test:** add `server/tests/api/<area>.test.js`; `resetData()` gives each test the demo data and `login('v1@demo.test')` returns ready-to-use auth headers.
+6. **Document** the endpoints in this section with an example request and response.
+
 ## Project structure
 
 ```
@@ -171,6 +513,7 @@ Test the live homepage and a direct deep link in a separate browser session. Add
 ├── scripts/                 # Feed boundary check (node scripts/verify-public-content.mjs)
 ├── tests/                   # Admin module tests (npm test)
 ├── public/                  # Static files served as-is (favicon)
+├── server/                  # Back-end API (Phase 5) — see "Back-end API (Phase 5)" above
 ├── src/
 │   ├── assets/              # Images and icons imported by components
 │   ├── components/
