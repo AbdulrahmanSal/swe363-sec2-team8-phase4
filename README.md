@@ -287,6 +287,10 @@ server/
 | Method | Path | Who | Description |
 |---|---|---|---|
 | GET | `/health` | Anyone | API and database status |
+| GET | `/categories` | Anyone | Directory categories sorted by name |
+| GET | `/vendors` | Anyone | List active businesses by name, category or type |
+| GET | `/vendors/:id` | Anyone | Active business, visible offerings and current offers |
+| GET | `/feed` | Anyone | Visible mall content, newest first |
 | POST | `/auth/register` | Guest | Create a visitor account |
 | POST | `/auth/login` | Guest | Log in and get a token |
 | GET | `/auth/me` | Logged in | Current user (and business for vendors) |
@@ -304,6 +308,62 @@ server/
 | GET | `/events/mine` | Visitor | My event submissions with status and reason |
 | PATCH | `/events/:id` | Club representative | Edit my event while it is pending |
 | DELETE | `/events/:id` | Visitor | Withdraw my event while it is pending |
+
+#### `GET /api/categories`
+
+Returns category IDs and names in alphabetical order. Use the IDs as directory filters.
+
+```bash
+curl http://localhost:5000/api/categories
+```
+
+```json
+{"categories":[{"id":"6752a1f0c2a4b9e1d0a1b201","name":"Restaurants"}]}
+```
+
+#### `GET /api/vendors`
+
+Lists active accounts in alphabetical order, including businesses marked closed. Optional filters combine: `search` is a case-insensitive literal substring of the name, `categoryId` is a category's MongoDB ID, and `type` is `restaurant`, `barber`, `laundry` or `store`. Invalid filters return `400`. Vendor entries include their public profile fields and `categoryName`.
+
+```bash
+curl 'http://localhost:5000/api/vendors?search=campus&categoryId=6752a1f0c2a4b9e1d0a1b201&type=restaurant'
+```
+
+Excerpt of a `200` response:
+
+```json
+{"vendors":[{"id":"6752a1f0c2a4b9e1d0a1b202","name":"Campus Bites","type":"restaurant","categoryId":"6752a1f0c2a4b9e1d0a1b201","categoryName":"Restaurants","accountStatus":"active","isOpen":true}]}
+```
+
+#### `GET /api/vendors/:id`
+
+Returns an active business with its category, contact information and weekly hours. Its offerings include unavailable items with `available: false`. Removed offerings and offers are omitted. Offers are visible from their start time up to their end time, excluding the end time. An invalid ID returns `400`. A missing or inactive business returns `404`.
+
+```bash
+curl http://localhost:5000/api/vendors/6752a1f0c2a4b9e1d0a1b202
+```
+
+Excerpt of a `200` response:
+
+```json
+{
+  "vendor": {"id":"6752a1f0c2a4b9e1d0a1b202","name":"Campus Bites","categoryName":"Restaurants","isOpen":true},
+  "offerings": [{"id":"6752a1f0c2a4b9e1d0a1b203","name":"Chicken sandwich","price":15,"available":false}],
+  "offers": []
+}
+```
+
+#### `GET /api/feed`
+
+Filters by `kind=all|announcements|events|offers|matches` (default `all`). Returns published announcements, published screenings that have yet to start, approved events that have yet to end, and active offers from active businesses. Removed records are excluded. Items sort newest first by `date`, which is the publication time for announcements and the start time for other items. Timed items include `start` and, where applicable, `end`. Events include `club` and `location`. Offers include `vendorId` and `vendorName`.
+
+```bash
+curl 'http://localhost:5000/api/feed?kind=announcements'
+```
+
+```json
+{"items":[{"id":"6752a1f0c2a4b9e1d0a1b204","kind":"announcements","title":"Mall hours","text":"The food court opens at 10 a.m.","date":"2026-12-06T07:00:00.000Z"}]}
+```
 
 #### `POST /api/auth/register`
 
