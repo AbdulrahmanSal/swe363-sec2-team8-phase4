@@ -6,6 +6,7 @@ import { Router } from 'express'
 import { dbState } from '../config/db.js'
 import authRoutes from './auth.routes.js'
 import requestRoutes from './request.routes.js'
+import eventRoutes from './event.routes.js'
 
 const router = Router()
 
@@ -17,6 +18,7 @@ router.get('/health', (req, res) => {
 
 router.use('/auth', authRoutes) // Abdulrahman: register, login, profile
 router.use('/requests', requestRoutes) // Abdulrahman: orders, barber bookings, laundry, status changes
+router.use('/events', eventRoutes) // Abdulrahman: club event submissions by club representatives
 
 // Teammates: add your routers here, for example
 // router.use('/vendors', vendorRoutes)   // Mohammed (public) / Khaled (vendor management)

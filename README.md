@@ -300,6 +300,10 @@ server/
 | GET | `/requests/:id` | Logged in | One request, by id or code |
 | PATCH | `/requests/:id/status` | Visitor, vendor | Cancel, accept, reject, advance |
 | PATCH | `/requests/:id/reschedule` | Visitor | Move a barber appointment |
+| POST | `/events` | Club representative | Submit a club event for admin review |
+| GET | `/events/mine` | Visitor | My event submissions with status and reason |
+| PATCH | `/events/:id` | Club representative | Edit my event while it is pending |
+| DELETE | `/events/:id` | Visitor | Withdraw my event while it is pending |
 
 #### `POST /api/auth/register`
 
@@ -495,6 +499,52 @@ curl -X PATCH http://localhost:5000/api/requests/APT-1003/reschedule -H "Authori
 ```
 
 `200 OK`: the old slot is released, the new one held, the status returns to Pending and the history records `"Rescheduled from 6 Dec 2026, 14:00 to 6 Dec 2026, 17:00"`. Same slot errors as booking; `422` once the appointment has started or is final.
+
+#### Club events: `POST /api/events` (club representative)
+
+A club representative is a visitor whose account has a `club` (assigned by an administrator). The event is always for that club: a `club` or `status` sent in the body is ignored. It starts as `pending`; an administrator approves or rejects it through the admin API, and approved events appear in the public feed.
+
+Rules (same messages as the Phase 4 form): title up to 100 characters, description up to 1000, location up to 120, start in the future, end after start.
+
+```bash
+curl -X POST http://localhost:5000/api/events -H "Authorization: Bearer <club rep token>" \
+  -H "Content-Type: application/json" \
+  -d '{"title":"Hackathon kickoff","description":"Team formation and talks.","location":"Central mall area","startAt":"2026-12-09T15:00:00.000Z","endAt":"2026-12-09T17:00:00.000Z"}'
+```
+
+`201 Created`
+
+```json
+{
+  "event": {
+    "id": "6752a1f0c2a4b9e1d0a1b3a1", "club": "Computing Club", "submittedBy": "6752a1f0c2a4b9e1d0a1b2c1",
+    "title": "Hackathon kickoff", "description": "Team formation and talks.", "location": "Central mall area",
+    "startAt": "2026-12-09T15:00:00.000Z", "endAt": "2026-12-09T17:00:00.000Z",
+    "status": "pending", "rejectReason": "", "createdAt": "2026-12-05T16:00:00.000Z", "updatedAt": "2026-12-05T16:00:00.000Z"
+  }
+}
+```
+
+Errors: `403` without club representative permission; `400` with `fields` (`title`, `description`, `location`, `startAt`: "The event must start in the future.", `endAt`: "The end time must be after the start time.").
+
+#### `GET /api/events/mine` (visitor)
+
+Every event the user submitted, newest first: `{ "events": [ { ...event, "status": "rejected", "rejectReason": "Please choose a time within mall opening hours." } ] }`. Still works after the club permission is removed, so earlier submissions stay visible.
+
+#### `PATCH /api/events/:id` · `DELETE /api/events/:id`
+
+While an event is still `pending`, its representative can change any of `title`, `description`, `location`, `startAt`, `endAt` (send only the fields that change; the time rules are checked against the final values), or withdraw it.
+
+```bash
+curl -X PATCH http://localhost:5000/api/events/<event id> -H "Authorization: Bearer <club rep token>" \
+  -H "Content-Type: application/json" -d '{"location":"Food court stage"}'
+# → 200 { "event": { ..., "location": "Food court stage", "status": "pending" } }
+
+curl -X DELETE http://localhost:5000/api/events/<event id> -H "Authorization: Bearer <token>"
+# → 204 No Content
+```
+
+`422` once the event has been approved or rejected (also if the administrator reviews it at the same moment); `404` for someone else's event; `400` for an empty edit or a malformed id.
 
 ### Adding a new API area (for teammates)
 
