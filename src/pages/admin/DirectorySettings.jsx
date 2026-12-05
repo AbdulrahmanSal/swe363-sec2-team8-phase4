@@ -1,44 +1,60 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
+import { createCategory, deleteCategory, listCategories, renameCategory } from '../../api/categories.js'
 import { useAuth } from '../../context/AuthContext.jsx'
-import { useData } from '../../context/DataContext.jsx'
-import { uid } from '../../utils/format.js'
+import useApi from '../../hooks/useApi.js'
 import useToastMessage from '../vendor/useToastMessage.js'
-import { AccessRestricted, ConfirmDialog, EmptyState, ErrorSummary, FormField, Modal, PageHeader, Toast } from '../vendor/VendorUi.jsx'
-import { validateCategory } from '../vendor/vendorUtils.js'
+import {
+  AccessRestricted,
+  ConfirmDialog,
+  EmptyState,
+  ErrorSummary,
+  FormField,
+  LoadError,
+  LoadingState,
+  Modal,
+  PageHeader,
+  Toast,
+} from '../vendor/VendorUi.jsx'
+import { toFormErrors, validateCategory } from '../vendor/vendorUtils.js'
 import '../vendor/vendor.css'
 
-/** S19 · Directory settings (ADM03) */
+/** S19 · Directory settings (ADM03). Categories and their vendor counts come from /api/admin/categories. */
 export default function DirectorySettings() {
-  const { user, role } = useAuth()
-  const { data, add, update, remove, logActivity } = useData()
-  const [editing, setEditing] = useState(null) // null | 'new' | category record
-  const [removing, setRemoving] = useState(null)
-  const [toast, showToast] = useToastMessage()
-
+  const { role } = useAuth()
   if (role !== 'admin') {
     return <AccessRestricted message="Only the mall administrator can manage directory categories." />
   }
+  return <CategoryManager />
+}
 
-  const vendorCount = (categoryId) => data.vendors.filter((v) => v.categoryId === categoryId).length
+function CategoryManager() {
+  const { data, error, loading, reload } = useApi(listCategories)
+  const [editing, setEditing] = useState(null) // null | 'new' | category record
+  const [removing, setRemoving] = useState(null)
+  const [toast, showToast] = useToastMessage()
+  const categories = data?.categories ?? []
 
-  function saveCategory(name) {
+  /** Returns { ok } or { errors }; a duplicate name comes back from the server as fields.name (409). */
+  async function saveCategory(name) {
     const clean = name.trim()
-    if (editing === 'new') {
-      add('categories', { id: uid('c'), name: clean })
-      logActivity(`Category added: ${clean}`, user.name)
-    } else {
+    try {
       // Vendors point at the category id, so renaming updates every vendor at once.
-      update('categories', editing.id, { name: clean })
-      logActivity(`Category renamed: ${editing.name} → ${clean}`, user.name)
+      if (editing === 'new') await createCategory(clean)
+      else await renameCategory(editing.id, clean)
+    } catch (err) {
+      return { errors: toFormErrors(err) }
     }
     setEditing(null)
+    reload()
     showToast('Category saved.')
+    return { ok: true }
   }
 
-  function removeCategory(category) {
-    remove('categories', category.id)
-    logActivity(`Category removed: ${category.name}`, user.name)
+  // Throws on failure (e.g. 422 if a vendor was assigned meanwhile), so the dialog shows the message.
+  async function removeCategory(category) {
+    await deleteCategory(category.id)
+    reload()
     showToast('Category removed.')
   }
 
@@ -58,7 +74,13 @@ export default function DirectorySettings() {
       />
 
       <section className="panel">
-        {data.categories.length ? (
+        {!data ? (
+          loading ? (
+            <LoadingState message="Loading categories…" />
+          ) : (
+            <LoadError title="Could not load categories" error={error} retry={reload} />
+          )
+        ) : categories.length ? (
           <div className="tablewrap vd-table">
             <table>
               <caption className="visuallyhidden">Directory categories</caption>
@@ -70,12 +92,12 @@ export default function DirectorySettings() {
                 </tr>
               </thead>
               <tbody>
-                {data.categories.map((c) => (
+                {categories.map((c) => (
                   <tr key={c.id}>
                     <td data-label="Category">
                       <span className="vd-cellmain">{c.name}</span>
                     </td>
-                    <td data-label="Assigned vendors">{vendorCount(c.id)}</td>
+                    <td data-label="Assigned vendors">{c.vendorCount}</td>
                     <td data-label="Actions">
                       <div className="vd-actions">
                         <button type="button" className="small" onClick={() => setEditing(c)} aria-label={`Edit ${c.name}`}>
@@ -106,17 +128,17 @@ export default function DirectorySettings() {
       {editing && (
         <CategoryForm
           category={editing === 'new' ? null : editing}
-          categories={data.categories}
+          categories={categories}
           onSave={saveCategory}
           onClose={() => setEditing(null)}
         />
       )}
 
-      {removing && vendorCount(removing.id) > 0 && (
+      {removing && removing.vendorCount > 0 && (
         <Modal title="Category in use" onClose={() => setRemoving(null)}>
           <div className="errorbox" role="alert">
-            {removing.name} cannot be removed while {vendorCount(removing.id)}{' '}
-            {vendorCount(removing.id) === 1 ? 'vendor uses' : 'vendors use'} it. Move those vendors to another category first.
+            {removing.name} cannot be removed while {removing.vendorCount}{' '}
+            {removing.vendorCount === 1 ? 'vendor uses' : 'vendors use'} it. Move those vendors to another category first.
           </div>
           <div className="actions">
             <button type="button" onClick={() => setRemoving(null)}>
@@ -128,7 +150,7 @@ export default function DirectorySettings() {
           </div>
         </Modal>
       )}
-      {removing && vendorCount(removing.id) === 0 && (
+      {removing && removing.vendorCount === 0 && (
         <ConfirmDialog
           title="Remove category"
           message={`Remove ${removing.name}? It will no longer appear in the directory filter.`}
@@ -148,13 +170,17 @@ function CategoryForm({ category, categories, onSave, onClose }) {
   const [errors, setErrors] = useState({})
   const [saving, setSaving] = useState(false)
 
-  function submit(e) {
+  async function submit(e) {
     e.preventDefault()
     const found = validateCategory(name, categories, category?.id ?? null)
     setErrors(found)
     if (Object.keys(found).length) return
     setSaving(true)
-    onSave(name)
+    const result = await onSave(name)
+    if (result?.errors) {
+      setErrors(result.errors)
+      setSaving(false)
+    }
   }
 
   return (
