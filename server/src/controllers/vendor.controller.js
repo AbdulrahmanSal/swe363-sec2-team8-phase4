@@ -12,3 +12,7 @@ export async function updateProfile(req, res) {
 export async function setStatus(req, res) {
   res.json({ vendor: await service.setOpen(req.user, req.vendor, req.valid.body) })
 }
+
+export async function dashboard(req, res) {
+  res.json(await service.getDashboard(req.user, req.vendor))
+}

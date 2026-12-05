@@ -16,5 +16,6 @@ router.use(requireAuth, requireRole('vendor'))
 router.get('/profile', vendor.getProfile)
 router.patch('/profile', validate({ body: updateProfileSchema }), vendor.updateProfile)
 router.patch('/status', validate({ body: statusSchema }), vendor.setStatus)
+router.get('/dashboard', vendor.dashboard)
 
 export default router
