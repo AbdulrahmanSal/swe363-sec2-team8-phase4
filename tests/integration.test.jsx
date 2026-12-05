@@ -1,7 +1,7 @@
 import { render, screen, within, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { BrowserRouter } from 'react-router-dom'
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import App from '../src/App.jsx'
 import { DataProvider } from '../src/context/DataContext.jsx'
 import { AuthProvider } from '../src/context/AuthContext.jsx'
@@ -59,7 +59,7 @@ describe('combined app workflows', () => {
     expect(screen.getByText('SAR 19.00')).toBeTruthy()
   })
 
-  it('publishes a club submission through the real admin adapter into the public feed', async () => {
+  it('publishes a club submission through the mocked admin API boundary into the Phase 4 public feed', async () => {
     const user = userEvent.setup()
     let app = open('/club-events', 'u2')
     await click(user, 'New submission')
@@ -71,8 +71,29 @@ describe('combined app workflows', () => {
     await waitFor(() => expect(saved().events.find(item => item.title === 'Resubmission meetup')?.status).toBe('pending'))
     const event = saved().events.find(item => item.title === 'Resubmission meetup')
     app.unmount()
+    // Only the admin workspace has moved to the API in Ibrahim's branch.
+    // Simulate that boundary; visitor submission/public feed remain teammates' Phase 4 code.
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, options = {}) => {
+      const data = saved(), path = new URL(url).pathname.replace('/api/admin', '')
+      let body
+      if (options.method === 'PATCH') {
+        const changes = JSON.parse(options.body)
+        data.events = data.events.map(e => e.id !== event.id ? e : { ...e, ...(path.endsWith('/review') ? { status: changes.decision === 'approve' ? 'approved' : 'rejected' } : changes) })
+        localStorage.setItem('mallhub-demo', JSON.stringify(data))
+        body = { event: data.events.find(e => e.id === event.id) }
+      } else {
+        const payloads = {
+          '/dashboard': { vendorCounts: {}, pendingEvents: 1, requests: { total: data.requests.length, byType: {}, byTypeAndStatus: {} }, activity: data.activity },
+          '/vendors': { vendors: data.vendors, categories: data.categories }, '/visitors': { visitors: data.users },
+          '/announcements': { announcements: data.announcements }, '/matches': { matches: data.matches },
+          '/events': { events: data.events }, '/offers': { offers: data.offers },
+        }
+        body = payloads[path]
+      }
+      return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    })
     app = open('/admin/events', 'a1')
-    const row = screen.getByText('Resubmission meetup').closest('tr')
+    const row = (await screen.findByText('Resubmission meetup')).closest('tr')
     await click(user, 'Review / Edit', within(row))
     await click(user, 'Approve event', within(screen.getByRole('dialog')))
     await waitFor(() => expect(saved().events.find(item => item.id === event.id).status).toBe('approved'))
