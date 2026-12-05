@@ -1,8 +1,11 @@
 import { useState } from 'react'
 import { useAuth } from '../../context/AuthContext.jsx'
-import { useData } from '../../context/DataContext.jsx'
+import { listMyEvents, submitEvent } from '../../api/events.js'
 import { PageHeader, FormField, StatusBadge, EmptyState, Modal, ErrorSummary, useToast } from '../../components/common/index.js'
-import { fmt, ms, dt, toLocalInput, fromLocalInput } from '../../utils/format.js'
+import useApi from '../../hooks/useApi.js'
+import { fmt, dt, toLocalInput, fromLocalInput } from '../../utils/format.js'
+import PublicLoadError from '../public/PublicLoadError.jsx'
+import { toErrors } from './requestHelpers.js'
 
 const STATUS_LABEL = { pending: 'Pending review', approved: 'Approved', rejected: 'Rejected' }
 const VISIBILITY = {
@@ -23,16 +26,18 @@ const emptyForm = () => ({
  * S11 · Club submissions and form (VIS08)
  * A visitor with a club permission submits events for their club and follows the admin's decision.
  * If the permission is revoked, earlier submissions stay visible but new ones are blocked (ADM06).
+ * Data: GET /api/events/mine and POST /api/events (the server takes the club from the account).
  */
 export default function ClubEvents() {
   const { user } = useAuth()
-  const { data, submitClubEvent } = useData()
   const toast = useToast()
   const [open, setOpen] = useState(false)
   const [form, setForm] = useState(emptyForm)
   const [errors, setErrors] = useState({})
+  const [busy, setBusy] = useState(false)
+  const { data, loading, error, reload } = useApi((signal) => listMyEvents(signal), [])
 
-  const mine = data.events.filter((e) => e.submittedBy === user.id).sort((a, b) => ms(b.createdAt) - ms(a.createdAt))
+  const mine = data?.events ?? [] // already newest first
 
   const set = (field) => (e) => {
     setForm((f) => ({ ...f, [field]: e.target.value }))
@@ -46,22 +51,25 @@ export default function ClubEvents() {
     setOpen(true)
   }
 
-  const submit = (e) => {
+  const submit = async (e) => {
     e.preventDefault()
-    const result = submitClubEvent({
-      user,
-      title: form.title,
-      description: form.description,
-      location: form.location,
-      startAt: fromLocalInput(form.start),
-      endAt: fromLocalInput(form.end),
-    })
-    if (!result.ok) {
-      setErrors(result.errors)
-      return
+    setBusy(true)
+    try {
+      const { event } = await submitEvent({
+        title: form.title,
+        description: form.description,
+        location: form.location,
+        startAt: fromLocalInput(form.start),
+        endAt: fromLocalInput(form.end),
+      })
+      setOpen(false)
+      toast(`"${event.title}" was submitted for review.`)
+      reload()
+    } catch (err) {
+      setErrors(toErrors(err))
+    } finally {
+      setBusy(false)
     }
-    setOpen(false)
-    toast(`"${result.request.title}" was submitted for review.`)
   }
 
   return (
@@ -91,7 +99,11 @@ export default function ClubEvents() {
         </div>
       )}
 
-      {mine.length === 0 ? (
+      {loading && !data ? (
+        <p role="status">Loading your submissions…</p>
+      ) : error ? (
+        <PublicLoadError title="Could not load your submissions" error={error} retry={reload} />
+      ) : mine.length === 0 ? (
         <EmptyState title="No event submissions" message="Your submissions and review decisions will appear here." />
       ) : (
         mine.map((ev) => (
@@ -127,11 +139,11 @@ export default function ClubEvents() {
           </div>
           <p className="tiny muted">Times are in Asia/Riyadh. The event stays private until an administrator approves it.</p>
           <div className="actions">
-            <button type="button" onClick={() => setOpen(false)}>
+            <button type="button" onClick={() => setOpen(false)} disabled={busy}>
               Cancel
             </button>
-            <button type="submit" className="primary">
-              Submit for review
+            <button type="submit" className="primary" disabled={busy}>
+              {busy ? 'Submitting…' : 'Submit for review'}
             </button>
           </div>
         </form>

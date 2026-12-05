@@ -1,0 +1,20 @@
+/** Thin HTTP handlers for the 22 admin endpoints. */
+import * as service from '../services/admin.service.js'
+
+export const dashboard = async (req, res) => res.json(await service.dashboard())
+export const activity = async (req, res) => res.json({ activity: await service.activity(req.valid.query.limit) })
+export const vendors = async (req, res) => res.json(await service.vendors(req.valid.query))
+export const createVendor = async (req, res) => res.status(201).json(await service.createVendor(req.user, req.valid.body))
+export const editVendor = async (req, res) => res.json({ vendor: await service.editVendor(req.user, req.valid.params.id, req.valid.body) })
+export const changeVendorStatus = async (req, res) => res.json({ vendor: await service.changeVendorStatus(req.user, req.valid.params.id, req.valid.body) })
+export const listContent = kind => async (req, res) => res.json({ [kind]: await service.content(kind) })
+export const saveContent = kind => async (req, res) => res.status(req.params.id ? 200 : 201).json({ [kind === 'matches' ? 'match' : 'announcement']: await service.saveContent(req.user, kind, req.valid.params?.id, req.valid.body) })
+export const removeContent = kind => async (req, res) => res.json({ [kind === 'matches' ? 'match' : 'announcement']: await service.removeContent(req.user, kind, req.valid.params.id) })
+export const visitors = async (req, res) => res.json({ visitors: await service.visitors(req.valid.query) })
+export const setClub = async (req, res) => res.json({ user: await service.setClub(req.user, req.valid.params.id, req.valid.body.club) })
+export const revokeClub = async (req, res) => res.json({ user: await service.setClub(req.user, req.valid.params.id, '') })
+export const events = async (req, res) => res.json({ events: await service.events(req.valid.query) })
+export const editEvent = async (req, res) => res.json({ event: await service.editEvent(req.user, req.valid.params.id, req.valid.body) })
+export const reviewEvent = async (req, res) => res.json({ event: await service.reviewEvent(req.user, req.valid.params.id, req.valid.body) })
+export const offers = async (req, res) => res.json({ offers: await service.offers(req.valid.query) })
+export const removeOffer = async (req, res) => res.json({ offer: await service.removeOffer(req.user, req.valid.params.id, req.valid.body) })

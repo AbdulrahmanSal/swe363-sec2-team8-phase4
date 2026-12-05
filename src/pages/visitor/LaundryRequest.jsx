@@ -1,12 +1,11 @@
 import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { useAuth } from '../../context/AuthContext.jsx'
-import { useData } from '../../context/DataContext.jsx'
+import { createLaundry } from '../../api/requests.js'
 import { PageHeader, FormField, EmptyState, Modal, SuccessModal, ErrorSummary } from '../../components/common/index.js'
 import useNow from '../../hooks/useNow.js'
-import { fmt, money, dt, toLocalInput, fromLocalInput } from '../../utils/format.js'
-import { requestLaundry as checkLaundry } from '../../data/requestService.js'
-import { serviceVendor } from './requestHelpers.js'
+import { fmt, money, dt, ms, toLocalInput, fromLocalInput } from '../../utils/format.js'
+import { isBlank } from '../../utils/validation.js'
+import { toErrors, useServiceVendor } from './requestHelpers.js'
 
 const listedPrice = (o) => (o.price == null ? 'Price confirmed by vendor' : `Listed ${money(o.price)}`)
 
@@ -14,18 +13,27 @@ const listedPrice = (o) => (o.price == null ? 'Price confirmed by vendor' : `Lis
  * S08 · Laundry pickup request (VIS06)
  * The preferred time is a wish, not a booking: the vendor confirms the real pickup time,
  * and the final price is agreed offline. Errors appear in a summary and beside each field.
+ * The form checks the obvious mistakes before review; POST /api/requests/laundry checks everything again.
  */
+
+/** Quick checks before the review dialog, with the same messages as the server. */
+function formProblems({ serviceId, pickupLocation, preferredAt }, now) {
+  const errors = {}
+  if (!serviceId) errors.serviceId = 'Choose a laundry service.'
+  if (isBlank(pickupLocation)) errors.pickupLocation = 'Enter the pickup location, for example a building and entrance.'
+  if (!preferredAt) errors.preferredAt = 'Choose a preferred pickup date and time.'
+  else if (!(ms(preferredAt) > now)) errors.preferredAt = 'The preferred time must be in the future.'
+  return errors
+}
 export default function LaundryRequest() {
-  const { vendorId } = useParams()
-  const { user } = useAuth()
-  const { data, requestLaundry } = useData()
+  const vendorId = useParams().vendorId?.toLowerCase()
   const now = useNow()
 
-  const { vendor, problem } = serviceVendor(data, vendorId, 'laundry')
-  const services = vendor ? data.offerings.filter((o) => o.vendorId === vendor.id && !o.removed && o.available) : []
+  const { vendor, offerings, loading, problem } = useServiceVendor(vendorId, 'laundry')
+  const services = offerings.filter((o) => !o.removed && o.available)
 
   const [form, setForm] = useState(() => ({
-    serviceId: services.at(0)?.id ?? '',
+    serviceId: '',
     preferred: toLocalInput(dt(1, '16:00')),
     pickupLocation: '',
     notes: '',
@@ -33,7 +41,16 @@ export default function LaundryRequest() {
   const [errors, setErrors] = useState({})
   const [reviewing, setReviewing] = useState(false)
   const [done, setDone] = useState(null)
+  const [busy, setBusy] = useState(false)
 
+  if (loading) {
+    return (
+      <>
+        <PageHeader id="S08" screenName="Laundry request" title="Request laundry pickup" />
+        <p role="status">Loading services…</p>
+      </>
+    )
+  }
   if (!vendor || problem) {
     return (
       <>
@@ -55,38 +72,42 @@ export default function LaundryRequest() {
     setForm((f) => ({ ...f, [field]: e.target.value }))
     setErrors((errs) => ({ ...errs, [field === 'preferred' ? 'preferredAt' : field]: undefined, form: undefined }))
   }
+  // Until the visitor picks one, the first available service is selected.
+  const serviceId = form.serviceId || services.at(0)?.id || ''
   const input = () => ({
-    user,
     vendorId: vendor.id,
-    serviceId: form.serviceId,
+    serviceId,
     pickupLocation: form.pickupLocation,
     preferredAt: fromLocalInput(form.preferred),
     notes: form.notes,
   })
-  const service = services.find((s) => s.id === form.serviceId)
+  const service = services.find((s) => s.id === serviceId)
 
   // Same rules as the final submit, run without saving, so the form can show errors first.
   const review = (e) => {
     e.preventDefault()
-    const check = checkLaundry(data, input(), now)
-    if (!check.ok) {
-      setErrors(check.errors)
+    const problems = formProblems(input(), now)
+    if (Object.keys(problems).length) {
+      setErrors(problems)
       return
     }
     setErrors({})
     setReviewing(true)
   }
 
-  const submit = () => {
-    const result = requestLaundry(input())
-    if (!result.ok) {
-      setErrors(result.errors)
+  const submit = async () => {
+    setBusy(true)
+    try {
+      const { request } = await createLaundry(input())
       setReviewing(false)
-      return
+      setForm((f) => ({ ...f, pickupLocation: '', notes: '' }))
+      setDone(request)
+    } catch (error) {
+      setErrors(toErrors(error))
+      setReviewing(false)
+    } finally {
+      setBusy(false)
     }
-    setReviewing(false)
-    setForm((f) => ({ ...f, pickupLocation: '', notes: '' }))
-    setDone(result.request)
   }
 
   return (
@@ -113,9 +134,9 @@ export default function LaundryRequest() {
             <FormField
               label="Laundry service"
               as="select"
-              value={form.serviceId}
+              value={serviceId}
               onChange={set('serviceId')}
-              error={errors.service}
+              error={errors.serviceId}
               options={services.map((s) => ({ value: s.id, label: `${s.name} · ${listedPrice(s)}` }))}
             />
             <FormField
@@ -161,11 +182,11 @@ export default function LaundryRequest() {
         onClose={() => setReviewing(false)}
         actions={
           <>
-            <button type="button" onClick={() => setReviewing(false)}>
+            <button type="button" onClick={() => setReviewing(false)} disabled={busy}>
               Cancel
             </button>
-            <button type="button" className="primary" onClick={submit}>
-              Submit request
+            <button type="button" className="primary" onClick={submit} disabled={busy}>
+              {busy ? 'Submitting…' : 'Submit request'}
             </button>
           </>
         }
@@ -188,8 +209,8 @@ export default function LaundryRequest() {
       <SuccessModal
         open={Boolean(done)}
         title="Pickup requested"
-        message={done && `${done.id} is Pending. ${vendor.name} will confirm a pickup time.`}
-        detailsTo={done && `/requests/${done.id}`}
+        message={done && `${done.code} is Pending. ${vendor.name} will confirm a pickup time.`}
+        detailsTo={done && `/requests/${done.code}`}
         onClose={() => setDone(null)}
       />
     </>

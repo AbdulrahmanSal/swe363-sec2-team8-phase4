@@ -50,6 +50,7 @@ function EventEditor({ event, onClose, onDecision }) {
     }
     const live = a.events.find((x) => x.id === event.id);
     if (!live) throw new Error("This event is no longer available.");
+    if (eventState(live) !== "pending") throw new Error("Only pending events can be edited or reviewed.");
     const changes = {
       title: v.title.trim(),
       description: v.description.trim(),
@@ -61,11 +62,11 @@ function EventEditor({ event, onClose, onDecision }) {
       onDecision({ event, changes });
       return;
     }
-    await a.update("events", event.id, {
-      ...changes,
-      status: kind === "approve" ? "approved" : live.status,
-      ...(kind === "approve" ? { rejectReason: "" } : {}),
-    });
+    await a.update("events", event.id, changes);
+    if (kind === "approve") {
+      try { await a.reviewEvent(event.id, "approve"); }
+      catch (error) { error.message = `Edits were saved, but approval failed. ${error.message}`; throw error; }
+    }
     await a.audit(
       `${kind === "approve" ? "Approved" : "Edited"} club event: ${changes.title}`,
     );
@@ -90,7 +91,7 @@ function EventEditor({ event, onClose, onDecision }) {
           e.preventDefault();
           run(
             () => submit("save"),
-            (message) => setErrors({ save: message }),
+            (message, fields) => setErrors({ save: message, ...fields }),
           );
         }}
       >
@@ -141,7 +142,7 @@ function EventEditor({ event, onClose, onDecision }) {
             onClick={() =>
               run(
                 () => submit("reject"),
-                (message) => setErrors({ save: message }),
+                (message, fields) => setErrors({ save: message, ...fields }),
               )
             }
           >
@@ -157,7 +158,7 @@ function EventEditor({ event, onClose, onDecision }) {
             onClick={() =>
               run(
                 () => submit("approve"),
-                (message) => setErrors({ save: message }),
+                (message, fields) => setErrors({ save: message, ...fields }),
               )
             }
           >
@@ -182,11 +183,9 @@ export default function EventReview() {
   async function reject(reason) {
     const ev = a.events.find((x) => x.id === rejecting.event.id);
     if (!ev) throw new Error("Event is no longer available.");
-    await a.update("events", ev.id, {
-      ...rejecting.changes,
-      status: "rejected",
-      rejectReason: reason,
-    });
+    await a.update("events", ev.id, rejecting.changes);
+    try { await a.reviewEvent(ev.id, "reject", reason); }
+    catch (error) { error.message = `Edits were saved, but rejection failed. ${error.message}`; throw error; }
     await a.audit(`Rejected club event: ${rejecting.changes.title}`);
     a.notify("Event rejected; the submitter can see the reason.");
     setRejecting(null);
@@ -261,9 +260,7 @@ export default function EventReview() {
             {
               label: "Action",
               render: (e) => (
-                <button className="mh-action" onClick={() => setEditor(e)}>
-                  Review / Edit
-                </button>
+                eventState(e) === "pending" ? <button className="mh-action" onClick={() => setEditor(e)}>Review / Edit</button> : <span className="mh-muted">Reviewed{e.rejectReason ? `: ${e.rejectReason}` : ""}</span>
               ),
             },
           ]}

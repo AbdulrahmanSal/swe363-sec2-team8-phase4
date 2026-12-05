@@ -1,0 +1,116 @@
+{
+  "info": {
+    "name": "KFUPM Mall Hub – Public",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:5000/api"
+    },
+    {
+      "key": "vendorId",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "Public",
+      "item": [
+        {
+          "name": "List categories",
+          "request": {
+            "method": "GET",
+            "auth": {
+              "type": "noauth"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/categories",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "categories"
+              ]
+            },
+            "description": "Get the category IDs for directory filters."
+          }
+        },
+        {
+          "name": "Search directory",
+          "request": {
+            "method": "GET",
+            "auth": {
+              "type": "noauth"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/vendors?search=campus&type=restaurant",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "vendors"
+              ],
+              "query": [
+                {
+                  "key": "search",
+                  "value": "campus"
+                },
+                {
+                  "key": "type",
+                  "value": "restaurant"
+                }
+              ]
+            },
+            "description": "Optionally add categoryId from the categories response."
+          }
+        },
+        {
+          "name": "Get vendor profile",
+          "request": {
+            "method": "GET",
+            "auth": {
+              "type": "noauth"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/vendors/{{vendorId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "vendors",
+                "{{vendorId}}"
+              ]
+            },
+            "description": "Set vendorId to an active vendor ID from the directory response."
+          }
+        },
+        {
+          "name": "Filter mall feed",
+          "request": {
+            "method": "GET",
+            "auth": {
+              "type": "noauth"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/feed?kind=all",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "feed"
+              ],
+              "query": [
+                {
+                  "key": "kind",
+                  "value": "all"
+                }
+              ]
+            },
+            "description": "Try all, announcements, events, offers or matches."
+          }
+        }
+      ]
+    }
+  ]
+}
