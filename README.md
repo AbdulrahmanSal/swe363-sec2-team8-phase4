@@ -215,6 +215,20 @@ All variables go in `server/.env`, which Git ignores. **Never commit `.env` or p
 
 The front end reads the API address from `VITE_API_URL` in the root `.env` (see the root `.env.example`).
 
+### Phase 5 deployment
+
+Deploy after the public API, front-end integration and teammates’ API branches are merged into the intended submission branch. Use a dedicated Atlas database for the course demo.
+
+1. In [Render](https://render.com/docs/deploy-node-express-app), create a free **Web Service** linked to this GitHub repository and the submission branch. Keep **Root Directory** blank so the build can access both `src/` and `server/`. Set **Build Command** to `npm ci --prefix server` and **Start Command** to `npm start --prefix server`. Choose Node 22 or newer and configure the health check path as `/api/health`.
+2. Set `NODE_ENV=production`, `MONGODB_URI`, `JWT_SECRET` and `CLIENT_ORIGIN` in Render. Use the full Netlify origin for `CLIENT_ORIGIN`, like `https://your-site.netlify.app`, without a trailing slash. Use the service’s [outbound IP ranges](https://render.com/docs/outbound-ip-addresses) in the [Atlas IP access list](https://www.mongodb.com/docs/atlas/security/add-ip-address-to-list/) and add your own IP for local seeding.
+3. Point a local `server/.env` at the dedicated demo database. From the repository root run `npm ci --prefix server` and then `npm run seed --prefix server` once. Seeding replaces the demo collections, including accounts and requests. See the login page for the seeded demo accounts.
+4. Make sure the Render host returns `200` from `/api/health`. In Netlify, configure [a build environment variable](https://docs.netlify.com/build/configure-builds/environment-variables/) named `VITE_API_URL` set to `https://<render-service>.onrender.com/api`. Deploy the same branch using `npm run build` and `dist` as already configured by `netlify.toml`.
+5. Verify live guest access to the feed and directory, test a demo login, and refresh both a vendor profile URL and `/profile`. Check one request from each public endpoint. Record the deployed API base URL and final Netlify URL in this README after the live checks succeed.
+
+For a local integration check, start the API with `npm run dev --prefix server` and run `npm run dev` from the repository root in a second terminal. React defaults to `http://localhost:5000/api`. The client and hook live in `src/api/client.js` and `src/hooks/useApi.js`. The session is loaded from `GET /api/auth/me` when a token is present. The public feed, directory and vendor profile are open to guests.
+
+**Public Postman requests:** Import `docs/postman/KFUPM-Mall-Hub-Public.postman_collection.json`. Use the directory response to set `vendorId`, then run **Get vendor profile**. After the shared collection lands, copy the `Public` folder into it and keep the `vendorId` collection variable.
+
 ### Back-end scripts (run inside `server/`)
 
 | Command | What it does |
