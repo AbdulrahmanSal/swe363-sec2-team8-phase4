@@ -8,9 +8,11 @@ import { AuthProvider } from '../src/context/AuthContext.jsx'
 import { ToastProvider } from '../src/components/common/Toast.jsx'
 import { createSeedData } from '../src/data/mockData.js'
 import { getFeedItems, isActiveOffer } from '../src/utils/publicContent.js'
+import { placeOrder, bookAppointment, rescheduleAppointment, requestLaundry, changeRequestStatus } from '../src/data/requestService.js'
+import { submitClubEvent } from '../src/data/clubService.js'
 
 const saved = () => JSON.parse(localStorage.getItem('mallhub-demo'))
-// Emulate the new HTTP boundary while the teammate-owned screens still use the Phase 4 store.
+// Emulate the HTTP boundary while the teammate-owned screens still use the Phase 4 store.
 function mockApi(url, request) {
   const { pathname, searchParams } = new URL(url)
   const data = saved() ?? createSeedData()
@@ -40,7 +42,67 @@ function mockApi(url, request) {
       .filter((item) => kind === 'all' || item.kind === kind)
     return Promise.resolve(Response.json({ items }))
   }
+  const answer = requestsAndEvents(pathname, request, data)
+  if (answer) return Promise.resolve(answer)
   throw new Error(`Unexpected API call: ${pathname}`)
+}
+
+// The visitor screens (S06–S11) use /api/requests and /api/events. Here the Phase 4 rule functions
+// play the server, on the same saved demo data the teammate-owned screens still read.
+const store = (data) => localStorage.setItem('mallhub-demo', JSON.stringify(data))
+const failed = (errors, status = 422) =>
+  Response.json({ error: { code: 'RULE_VIOLATION', message: errors.form ?? 'Some fields are missing or not valid.', fields: errors } }, { status })
+const notFound = () => Response.json({ error: { code: 'NOT_FOUND', message: 'This request could not be found.' } }, { status: 404 })
+function asApiRequest(record, data) {
+  const vendor = data.vendors.find((v) => v.id === record.vendorId)
+  const visitor = data.users.find((u) => u.id === record.visitorId)
+  return {
+    ...record,
+    code: record.id,
+    items: record.items?.map(({ id, ...item }) => ({ ...item, offeringId: id })),
+    vendor: vendor && { id: vendor.id, name: vendor.name, type: vendor.type, location: vendor.location },
+    visitor: visitor && { id: visitor.id, name: visitor.name },
+  }
+}
+function respond(result, data, status = 200) {
+  if (!result.ok) return failed(result.errors)
+  store(result.data)
+  return Response.json({ request: asApiRequest(result.request, result.data) }, { status })
+}
+function requestsAndEvents(pathname, request, data) {
+  const user = data.users.find((account) => account.id === request.headers?.Authorization?.split(' ')[1])
+  const body = request.body ? JSON.parse(request.body) : {}
+  const method = request.method ?? 'GET'
+  const visible = (r) => r && (user?.role === 'vendor' ? r.vendorId === user.vendorId : r.visitorId === user?.id)
+
+  if (pathname === '/api/requests' && method === 'GET') {
+    const requests = data.requests.filter(visible).map((r) => asApiRequest(r, data))
+    return Response.json({ requests, page: 1, limit: 100, total: requests.length, counts: {} })
+  }
+  if (pathname === '/api/requests/orders') {
+    const cart = Object.fromEntries(body.items.map((i) => [i.offeringId, i.qty]))
+    return respond(placeOrder(data, { user, vendorId: body.vendorId, cart }), data, 201)
+  }
+  if (pathname === '/api/requests/appointments') return respond(bookAppointment(data, { user, ...body }), data, 201)
+  if (pathname === '/api/requests/laundry') return respond(requestLaundry(data, { user, ...body }), data, 201)
+  const match = pathname.match(/^\/api\/requests\/([^/]+)(\/status|\/reschedule)?$/)
+  if (match) {
+    const record = data.requests.find((r) => r.id === match[1].toUpperCase())
+    if (!visible(record)) return notFound()
+    if (match[2] === '/status') return respond(changeRequestStatus(data, { user, requestId: record.id, ...body }), data)
+    if (match[2] === '/reschedule') return respond(rescheduleAppointment(data, { user, requestId: record.id, slot: body.slot }), data)
+    return Response.json({ request: asApiRequest(record, data) })
+  }
+  if (pathname === '/api/events/mine') {
+    return Response.json({ events: data.events.filter((e) => e.submittedBy === user?.id) })
+  }
+  if (pathname === '/api/events' && method === 'POST') {
+    const result = submitClubEvent(data, { user, ...body })
+    if (!result.ok) return failed(result.errors, 400)
+    store(result.data)
+    return Response.json({ event: result.request }, { status: 201 })
+  }
+  return null
 }
 
 function open(path, userId) {
