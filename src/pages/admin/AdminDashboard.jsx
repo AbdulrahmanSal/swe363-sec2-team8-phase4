@@ -15,7 +15,11 @@ import {
 } from "../../features/admin/rules";
 export default function AdminDashboard() {
   const a = useAdmin(),
-    s = dashboardStats(a),
+    s = a.dashboard ? {
+      vendors: Object.entries(a.dashboard.vendorCounts).map(([status, count]) => ({ status, count })),
+      pendingEvents: a.dashboard.pendingEvents,
+      requests: ['restaurant', 'barber', 'laundry'].map(type => ({ type, count: a.dashboard.requests.byType[type] || 0, statuses: Object.entries(a.dashboard.requests.byTypeAndStatus[type] || {}) })),
+    } : dashboardStats(a),
     [summary, setSummary] = useState(null);
   return (
     <AdminGuard>
@@ -75,9 +79,9 @@ export default function AdminDashboard() {
           <div className="mh-panelhead">
             <div>
               <h2>Service requests</h2>
-              <p>All stored demo records, grouped by service.</p>
+              <p>Stored service requests, grouped by service.</p>
             </div>
-            <span className="mh-count">{a.requests.length} total</span>
+            <span className="mh-count">{a.dashboard?.requests.total ?? a.requests.length} total</span>
           </div>
           <Table
             rows={s.requests}
