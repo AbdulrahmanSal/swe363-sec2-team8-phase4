@@ -11,3 +11,7 @@ export async function vendors(req, res) {
 export async function vendor(req, res) {
   res.json(await publicContent.getVendor(req.valid.params.id))
 }
+
+export async function feed(req, res) {
+  res.json({ items: await publicContent.listFeed(req.valid.query) })
+}
