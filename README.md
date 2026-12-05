@@ -227,7 +227,7 @@ Deploy after the public API, front-end integration and teammates’ API branches
 
 For a local integration check, start the API with `npm run dev --prefix server` and run `npm run dev` from the repository root in a second terminal. React defaults to `http://localhost:5000/api`. The client and hook live in `src/api/client.js` and `src/hooks/useApi.js`. The session is loaded from `GET /api/auth/me` when a token is present. The public feed, directory and vendor profile are open to guests.
 
-**Public Postman requests:** Import `docs/postman/KFUPM-Mall-Hub-Public.postman_collection.json`. Use the directory response to set `vendorId`, then run **Get vendor profile**. After the shared collection lands, copy the `Public` folder into it and keep the `vendorId` collection variable.
+**Public Postman requests:** Use the **Public** folder in the shared collection. Run **Search directory** before **Get vendor profile** so Postman saves the matching `vendorId`.
 
 ### Back-end scripts (run inside `server/`)
 
@@ -758,10 +758,11 @@ The shared collection is in [`docs/postman/`](./docs/postman): `KFUPM-Mall-Hub.p
 1. Start the API (`npm run dev` in `server/`) with demo data (`npm run seed`).
 2. In Postman choose **Import** and drop in both files.
 3. Pick the **KFUPM Mall Hub (local)** environment in the top-right corner. Change `baseUrl` there to test the deployed API.
-4. Send **Auth → Login as vendor** (or **Login as admin**). Its test script saves the token into `{{token}}`, and every other request sends it as `Authorization: Bearer {{token}}`.
-5. Send requests one by one, or right-click the collection → **Run collection** to run everything in order: each folder starts with its own login, and requests that create a record save its id (`{{offeringId}}`, `{{offerId}}`, `{{categoryId}}`) for the next ones. Every request has a test that checks the status code.
+4. Run **Public** for guest requests. **Search directory** saves `vendorId` for **Get vendor profile**.
+5. In **Vendor**, **Categories (admin)** or **Admin**, start with the folder’s login. It saves the JWT into `{{token}}` for subsequent requests. The vendor and category folders can run in order with seeded demo data and save IDs from create responses.
+6. Send the **Admin** requests individually. For requests with path IDs, set the relevant collection or environment variable from a list or create response. Use a dedicated test database for write requests.
 
-The runner changes data (it adds, edits and removes records), so run `npm run seed` afterwards to get the demo data back. **Teammates:** add your own folder (Public, Admin, ...) to this collection rather than creating a new one, and never save a real token or the database URI in it.
+The runner can change records. The local seed command resets the demo collections. Keep tokens and database connection strings out of exported collections and environments.
 
 ### Admin API — Ibrahim (Phase 5)
 
@@ -860,7 +861,7 @@ npm test -- tests/api/admin.test.js
 # MONGODB_TEST_URI=mongodb://127.0.0.1:27017 npm test
 ```
 
-Verification on 5 December 2026: **59 frontend tests passed**, **111 backend unit/HTTP-contract tests passed**, production build passed, ESLint reported no errors (four existing Fast Refresh warnings). HTTP-contract tests use real Express routing, JWT verification, role checks and validation with mocked model/service boundaries; service-rule tests also mock persistence. These results **do not prove MongoDB persistence**. Real integration testing was blocked by the execution environment: MongoDB 8.2.6 aborted at startup, and MongoDB 7.0.24 reported `open: Operation not permitted`. `server/tests/api/admin.test.js` is provided but must be run against a working MongoDB before merging. No live database, Atlas deployment, Postman run or full browser end-to-end verification is claimed.
+Integrated verification on 5 December 2026 passed 71 frontend tests, 236 backend tests against local MongoDB, and the production build. Browser checks covered a visitor order completed by a vendor and a club event approved by an administrator that then appeared on the public feed. ESLint reported four existing Fast Refresh warnings and zero errors.
 
 For a manual read-only cURL check after logging in privately:
 
@@ -873,7 +874,7 @@ curl --fail-with-body 'http://localhost:5000/api/admin/activity?limit=10' \
 
 #### Admin Postman folder
 
-Import [`docs/postman/Ibrahim-Admin.postman_collection.json`](./docs/postman/Ibrahim-Admin.postman_collection.json). It contains an **Admin** folder with all 22 requests and JSON examples. Set `baseUrl`, log in with the existing Auth endpoint, and put the returned admin token in the private `token` variable. Fill the id variables from list/create responses. These requests include real writes: use a test database, not production. No token or database URI is included. Khaled's shared collection was not present, so copy this Admin folder into his collection after it merges; this branch does not create or overwrite his shared file. See [Ibrahim's handoff](./docs/IBRAHIM_PHASE5_HANDOFF.md) for remaining checks.
+The **Admin** folder in the [shared Postman collection](./docs/postman/KFUPM-Mall-Hub.postman_collection.json) includes **Login as admin** and all 22 admin requests. Set the record IDs you want to use from preceding responses. Send write requests against a dedicated test database.
 
 ### Adding a new API area (for teammates)
 
