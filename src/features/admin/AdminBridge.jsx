@@ -65,7 +65,7 @@ export function AdminModuleProvider({ auth, data, navigate, children }) {
     >
       <div className="mh-admin">
         {data.loading && <section className="mh-panel" role="status">Loading admin data…</section>}
-        {data.error && <section className="mh-panel" role="alert"><h2>Admin data could not be refreshed</h2><p>{data.error.message}</p>{data.error.status === 401 && <p>Sign in through the API to continue. The Phase 4 demo switcher does not create an API session.</p>}<button className="mh-btn" onClick={data.reload}>Try again</button></section>}
+        {data.error && <section className="mh-panel" role="alert"><h2>Admin data could not be refreshed</h2><p>{data.error.message}</p>{data.error.status === 401 && <p>Sign in again to continue.</p>}<button className="mh-btn" onClick={data.reload}>Try again</button></section>}
         {(!data.loading || data.dashboard) && (!data.error || data.dashboard) && children}
         <div className="mh-toast" role="status" aria-live="polite">
           {toast}

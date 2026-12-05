@@ -1,32 +1,8 @@
-/**
- * Ibrahim's 22 admin endpoint functions. Same token/base-URL/error contract as
- * Mohammed's planned apiFetch. The small private transport keeps this branch
- * buildable before his client.js lands; it never falls back to mock records.
- */
-const baseUrl = (import.meta.env.VITE_API_URL || 'http://localhost:5000/api').replace(/\/$/, '')
-async function request(path, { method = 'GET', body, query, signal } = {}) {
-  const params = new URLSearchParams(Object.entries(query ?? {}).filter(([, v]) => v !== undefined && v !== ''))
-  let token
-  try { token = localStorage.getItem('mallhub-token') } catch { /* API will return 401. */ }
-  let response
-  try {
-    response = await fetch(`${baseUrl}/admin${path}${params.size ? `?${params}` : ''}`, {
-      method, signal, headers: { Accept: 'application/json', ...(body !== undefined && { 'Content-Type': 'application/json' }), ...(token && { Authorization: `Bearer ${token}` }) },
-      ...(body !== undefined && { body: JSON.stringify(body) }),
-    })
-  } catch (error) {
-    if (error.name === 'AbortError') throw error
-    throw new Error('Cannot reach the API. Check that the backend is running and VITE_API_URL is correct.')
-  }
-  const payload = await response.json().catch(() => ({}))
-  if (!response.ok) {
-    if (response.status === 401) { try { localStorage.removeItem('mallhub-token') } catch { /* No token storage. */ } }
-    throw Object.assign(new Error(payload.error?.message || `Request failed (${response.status}).`), { name: 'ApiError', status: response.status, code: payload.error?.code, fields: payload.error?.fields ?? {} })
-  }
-  return payload
-}
-const get = (path, query, signal) => request(path, { query, signal })
-const send = (path, method, body) => request(path, { method, body })
+/** Ibrahim's 22 admin endpoints use the team's shared session and HTTP client. */
+import { apiFetch } from './client.js'
+
+const get = (path, query, signal) => apiFetch(`/admin${path}`, { query, signal })
+const send = (path, method, body) => apiFetch(`/admin${path}`, { method, body })
 const idPath = id => encodeURIComponent(id)
 export const getDashboard = signal => get('/dashboard', undefined, signal)
 export const getActivity = query => get('/activity', query)

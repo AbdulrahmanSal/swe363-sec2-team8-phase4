@@ -215,6 +215,20 @@ All variables go in `server/.env`, which Git ignores. **Never commit `.env` or p
 
 The front end reads the API address from `VITE_API_URL` in the root `.env` (see the root `.env.example`).
 
+### Phase 5 deployment
+
+Deploy after the public API, front-end integration and teammates’ API branches are merged into the intended submission branch. Use a dedicated Atlas database for the course demo.
+
+1. In [Render](https://render.com/docs/deploy-node-express-app), create a free **Web Service** linked to this GitHub repository and the submission branch. Keep **Root Directory** blank so the build can access both `src/` and `server/`. Set **Build Command** to `npm ci --prefix server` and **Start Command** to `npm start --prefix server`. Choose Node 22 or newer and configure the health check path as `/api/health`.
+2. Set `NODE_ENV=production`, `MONGODB_URI`, `JWT_SECRET` and `CLIENT_ORIGIN` in Render. Use the full Netlify origin for `CLIENT_ORIGIN`, like `https://your-site.netlify.app`, without a trailing slash. Use the service’s [outbound IP ranges](https://render.com/docs/outbound-ip-addresses) in the [Atlas IP access list](https://www.mongodb.com/docs/atlas/security/add-ip-address-to-list/) and add your own IP for local seeding.
+3. Point a local `server/.env` at the dedicated demo database. From the repository root run `npm ci --prefix server` and then `npm run seed --prefix server` once. Seeding replaces the demo collections, including accounts and requests. See the login page for the seeded demo accounts.
+4. Make sure the Render host returns `200` from `/api/health`. In Netlify, configure [a build environment variable](https://docs.netlify.com/build/configure-builds/environment-variables/) named `VITE_API_URL` set to `https://<render-service>.onrender.com/api`. Deploy the same branch using `npm run build` and `dist` as already configured by `netlify.toml`.
+5. Verify live guest access to the feed and directory, test a demo login, and refresh both a vendor profile URL and `/profile`. Check one request from each public endpoint. Record the deployed API base URL and final Netlify URL in this README after the live checks succeed.
+
+For a local integration check, start the API with `npm run dev --prefix server` and run `npm run dev` from the repository root in a second terminal. React defaults to `http://localhost:5000/api`. The client and hook live in `src/api/client.js` and `src/hooks/useApi.js`. The session is loaded from `GET /api/auth/me` when a token is present. The public feed, directory and vendor profile are open to guests.
+
+**Public Postman requests:** Import `docs/postman/KFUPM-Mall-Hub-Public.postman_collection.json`. Use the directory response to set `vendorId`, then run **Get vendor profile**. After the shared collection lands, copy the `Public` folder into it and keep the `vendorId` collection variable.
+
 ### Back-end scripts (run inside `server/`)
 
 | Command | What it does |
@@ -287,6 +301,10 @@ server/
 | Method | Path | Who | Description |
 |---|---|---|---|
 | GET | `/health` | Anyone | API and database status |
+| GET | `/categories` | Anyone | Directory categories sorted by name |
+| GET | `/vendors` | Anyone | List active businesses by name, category or type |
+| GET | `/vendors/:id` | Anyone | Active business, visible offerings and current offers |
+| GET | `/feed` | Anyone | Visible mall content, newest first |
 | POST | `/auth/register` | Guest | Create a visitor account |
 | POST | `/auth/login` | Guest | Log in and get a token |
 | GET | `/auth/me` | Logged in | Current user (and business for vendors) |
@@ -300,6 +318,66 @@ server/
 | GET | `/requests/:id` | Logged in | One request, by id or code |
 | PATCH | `/requests/:id/status` | Visitor, vendor | Cancel, accept, reject, advance |
 | PATCH | `/requests/:id/reschedule` | Visitor | Move a barber appointment |
+| POST | `/events` | Club representative | Submit a club event for admin review |
+| GET | `/events/mine` | Visitor | My event submissions with status and reason |
+| PATCH | `/events/:id` | Club representative | Edit my event while it is pending |
+| DELETE | `/events/:id` | Visitor | Withdraw my event while it is pending |
+
+#### `GET /api/categories`
+
+Returns category IDs and names in alphabetical order. Use the IDs as directory filters.
+
+```bash
+curl http://localhost:5000/api/categories
+```
+
+```json
+{"categories":[{"id":"6752a1f0c2a4b9e1d0a1b201","name":"Restaurants"}]}
+```
+
+#### `GET /api/vendors`
+
+Lists active accounts in alphabetical order, including businesses marked closed. Optional filters combine: `search` is a case-insensitive literal substring of the name, `categoryId` is a category's MongoDB ID, and `type` is `restaurant`, `barber`, `laundry` or `store`. Invalid filters return `400`. Vendor entries include their public profile fields and `categoryName`.
+
+```bash
+curl 'http://localhost:5000/api/vendors?search=campus&categoryId=6752a1f0c2a4b9e1d0a1b201&type=restaurant'
+```
+
+Excerpt of a `200` response:
+
+```json
+{"vendors":[{"id":"6752a1f0c2a4b9e1d0a1b202","name":"Campus Bites","type":"restaurant","categoryId":"6752a1f0c2a4b9e1d0a1b201","categoryName":"Restaurants","accountStatus":"active","isOpen":true}]}
+```
+
+#### `GET /api/vendors/:id`
+
+Returns an active business with its category, contact information and weekly hours. Its offerings include unavailable items with `available: false`. Removed offerings and offers are omitted. Offers are visible from their start time up to their end time, excluding the end time. An invalid ID returns `400`. A missing or inactive business returns `404`.
+
+```bash
+curl http://localhost:5000/api/vendors/6752a1f0c2a4b9e1d0a1b202
+```
+
+Excerpt of a `200` response:
+
+```json
+{
+  "vendor": {"id":"6752a1f0c2a4b9e1d0a1b202","name":"Campus Bites","categoryName":"Restaurants","isOpen":true},
+  "offerings": [{"id":"6752a1f0c2a4b9e1d0a1b203","name":"Chicken sandwich","price":15,"available":false}],
+  "offers": []
+}
+```
+
+#### `GET /api/feed`
+
+Filters by `kind=all|announcements|events|offers|matches` (default `all`). Returns published announcements, published screenings that have yet to start, approved events that have yet to end, and active offers from active businesses. Removed records are excluded. Items sort newest first by `date`, which is the publication time for announcements and the start time for other items. Timed items include `start` and, where applicable, `end`. Events include `club` and `location`. Offers include `vendorId` and `vendorName`.
+
+```bash
+curl 'http://localhost:5000/api/feed?kind=announcements'
+```
+
+```json
+{"items":[{"id":"6752a1f0c2a4b9e1d0a1b204","kind":"announcements","title":"Mall hours","text":"The food court opens at 10 a.m.","date":"2026-12-06T07:00:00.000Z"}]}
+```
 
 #### `POST /api/auth/register`
 
@@ -496,6 +574,52 @@ curl -X PATCH http://localhost:5000/api/requests/APT-1003/reschedule -H "Authori
 
 `200 OK`: the old slot is released, the new one held, the status returns to Pending and the history records `"Rescheduled from 6 Dec 2026, 14:00 to 6 Dec 2026, 17:00"`. Same slot errors as booking; `422` once the appointment has started or is final.
 
+#### Club events: `POST /api/events` (club representative)
+
+A club representative is a visitor whose account has a `club` (assigned by an administrator). The event is always for that club: a `club` or `status` sent in the body is ignored. It starts as `pending`; an administrator approves or rejects it through the admin API, and approved events appear in the public feed.
+
+Rules (same messages as the Phase 4 form): title up to 100 characters, description up to 1000, location up to 120, start in the future, end after start.
+
+```bash
+curl -X POST http://localhost:5000/api/events -H "Authorization: Bearer <club rep token>" \
+  -H "Content-Type: application/json" \
+  -d '{"title":"Hackathon kickoff","description":"Team formation and talks.","location":"Central mall area","startAt":"2026-12-09T15:00:00.000Z","endAt":"2026-12-09T17:00:00.000Z"}'
+```
+
+`201 Created`
+
+```json
+{
+  "event": {
+    "id": "6752a1f0c2a4b9e1d0a1b3a1", "club": "Computing Club", "submittedBy": "6752a1f0c2a4b9e1d0a1b2c1",
+    "title": "Hackathon kickoff", "description": "Team formation and talks.", "location": "Central mall area",
+    "startAt": "2026-12-09T15:00:00.000Z", "endAt": "2026-12-09T17:00:00.000Z",
+    "status": "pending", "rejectReason": "", "createdAt": "2026-12-05T16:00:00.000Z", "updatedAt": "2026-12-05T16:00:00.000Z"
+  }
+}
+```
+
+Errors: `403` without club representative permission; `400` with `fields` (`title`, `description`, `location`, `startAt`: "The event must start in the future.", `endAt`: "The end time must be after the start time.").
+
+#### `GET /api/events/mine` (visitor)
+
+Every event the user submitted, newest first: `{ "events": [ { ...event, "status": "rejected", "rejectReason": "Please choose a time within mall opening hours." } ] }`. Still works after the club permission is removed, so earlier submissions stay visible.
+
+#### `PATCH /api/events/:id` · `DELETE /api/events/:id`
+
+While an event is still `pending`, its representative can change any of `title`, `description`, `location`, `startAt`, `endAt` (send only the fields that change; the time rules are checked against the final values), or withdraw it.
+
+```bash
+curl -X PATCH http://localhost:5000/api/events/<event id> -H "Authorization: Bearer <club rep token>" \
+  -H "Content-Type: application/json" -d '{"location":"Food court stage"}'
+# → 200 { "event": { ..., "location": "Food court stage", "status": "pending" } }
+
+curl -X DELETE http://localhost:5000/api/events/<event id> -H "Authorization: Bearer <token>"
+# → 204 No Content
+```
+
+`422` once the event has been approved or rejected (also if the administrator reviews it at the same moment); `404` for someone else's event; `400` for an empty edit or a malformed id.
+
 ### Admin API — Ibrahim (Phase 5)
 
 All 22 endpoints below require an **administrator JWT** using the existing login API. Routes are mounted under `/api/admin`; visitors and vendor representatives receive `403`, guests `401`. Input and record errors use the common error format above. The admin module does not implement Khaled's category CRUD or change the shared auth/request models.
@@ -570,9 +694,9 @@ Rules and failure cases:
 
 `src/api/admin.js` contains one function per endpoint. `useAdminData` loads server collections and aggregates; `AdminWorkspace` no longer reads the Phase 4 localStorage database. Existing admin styles are unchanged. The bridge maps page actions to specific endpoints, handles loading/retry, and preserves field errors. Mutations are not retried automatically; a failed refresh after a successful save is shown separately to avoid duplicate submissions.
 
-Mohammed's shared client/AuthContext was **not present on `dev` when this branch started**. Admin requests therefore use a small private transport in `src/api/admin.js` with the agreed contract: root `VITE_API_URL` (default `http://localhost:5000/api`), Bearer JWT from `mallhub-token`, and `ApiError`-shaped failures; `401` clears the token. Once his client lands, the private transport can be replaced by an import of `apiFetch`. Do not pass Phase 4 `mallhub-session` user ids as API tokens. **A demo account switch is not an API login.** The normal browser login-to-admin flow needs Mohammed's API-based AuthContext merge; no auth files were changed in Ibrahim's branch.
+Admin requests use the shared API client and API-based AuthContext now merged from `dev`. The client takes the API address from `VITE_API_URL`, sends the current Bearer token, and clears an expired session on `401`. No authentication implementation was duplicated in the admin module.
 
-Vendor-list responses include read-only category choices, so Ibrahim's vendor editor does not require Khaled's category CRUD to be finished. Abdulrahman's `/api/events` submission endpoint is needed for new club submissions end-to-end; seeded submissions can already be reviewed. Category management remains Khaled's work and should mount above `/admin` in the shared router.
+Vendor-list responses include read-only category choices, so Ibrahim's vendor editor does not require Khaled's category CRUD to be finished. Abdulrahman's `/api/events` backend is now available. The visitor submission screen still needs to use that endpoint for full end-to-end integration. Category management remains Khaled's work and should mount above `/admin` in the shared router.
 
 #### Testing the admin API
 

@@ -6,15 +6,71 @@ import App from '../src/App.jsx'
 import { DataProvider } from '../src/context/DataContext.jsx'
 import { AuthProvider } from '../src/context/AuthContext.jsx'
 import { ToastProvider } from '../src/components/common/Toast.jsx'
+import { createSeedData } from '../src/data/mockData.js'
+import { getFeedItems, isActiveOffer } from '../src/utils/publicContent.js'
 
 const saved = () => JSON.parse(localStorage.getItem('mallhub-demo'))
+// Emulate the new HTTP boundary while the teammate-owned screens still use the Phase 4 store.
+function mockApi(url, request) {
+  const { pathname, searchParams } = new URL(url)
+  const data = saved() ?? createSeedData()
+  if (pathname === '/api/auth/me') {
+    const id = request.headers.Authorization?.split(' ')[1]
+    const record = data.users.find((account) => account.id === id)
+    if (!record) return Promise.resolve(Response.json({ error: { message: 'Log in to continue.' } }, { status: 401 }))
+    const user = { ...record }
+    delete user.password
+    user.vendor = data.vendors.find((vendor) => vendor.id === user.vendorId)
+    return Promise.resolve(Response.json({ user }))
+  }
+  if (pathname.startsWith('/api/admin/')) {
+    const path = pathname.slice('/api/admin'.length)
+    if (request.method === 'PATCH' && /^\/events\/[^/]+(\/review)?$/.test(path)) {
+      const [, , id, action] = path.split('/')
+      const changes = JSON.parse(request.body)
+      data.events = data.events.map(event => event.id !== id ? event : {
+        ...event,
+        ...(action === 'review' ? { status: changes.decision === 'approve' ? 'approved' : 'rejected' } : changes),
+      })
+      localStorage.setItem('mallhub-demo', JSON.stringify(data))
+      return Promise.resolve(Response.json({ event: data.events.find(event => event.id === id) }))
+    }
+    const payloads = {
+      '/dashboard': { vendorCounts: {}, pendingEvents: 1, requests: { total: data.requests.length, byType: {}, byTypeAndStatus: {} }, activity: data.activity },
+      '/vendors': { vendors: data.vendors, categories: data.categories }, '/visitors': { visitors: data.users },
+      '/announcements': { announcements: data.announcements }, '/matches': { matches: data.matches },
+      '/events': { events: data.events }, '/offers': { offers: data.offers },
+    }
+    if (Object.hasOwn(payloads, path)) return Promise.resolve(Response.json(payloads[path]))
+  }
+  if (pathname.startsWith('/api/vendors/')) {
+    const id = pathname.split('/').at(-1)
+    const vendor = data.vendors.find((record) => record.id === id)
+    const offerings = data.offerings.filter((record) => record.vendorId === id && !record.removed)
+    const offers = data.offers.filter((record) => record.vendorId === id && isActiveOffer(record))
+    return Promise.resolve(Response.json({ vendor, offerings, offers }))
+  }
+  if (pathname === '/api/feed') {
+    const kind = searchParams.get('kind')
+    const items = getFeedItems(data)
+      .map((item) => ({
+        ...item,
+        kind: item.kind === 'Club events' ? 'events' : item.kind.toLowerCase(),
+      }))
+      .filter((item) => kind === 'all' || item.kind === kind)
+    return Promise.resolve(Response.json({ items }))
+  }
+  throw new Error(`Unexpected API call: ${pathname}`)
+}
+
 function open(path, userId) {
-  if (userId) localStorage.setItem('mallhub-session', userId)
-  else localStorage.removeItem('mallhub-session')
+  vi.spyOn(globalThis, 'fetch').mockImplementation(mockApi)
+  if (userId) localStorage.setItem('mallhub-token', userId)
+  else localStorage.removeItem('mallhub-token')
   window.history.replaceState({}, '', path)
   return render(<BrowserRouter><DataProvider><AuthProvider><ToastProvider><App /></ToastProvider></AuthProvider></DataProvider></BrowserRouter>)
 }
-const click = (user, name, scope = screen) => user.click(scope.getByRole('button', { name, exact: true }))
+const click = async (user, name, scope = screen) => user.click(await scope.findByRole('button', { name, exact: true }))
 
 // These use the actual App, DataContext, AuthContext and admin adapter together.
 // The earlier admin tests exercise a separate harness; this suite checks the merged application.
@@ -40,14 +96,14 @@ describe('combined app workflows', () => {
     expect(saved().requests.find(item => item.id === order.id).history).toHaveLength(4)
     app.unmount()
     open(`/requests/${order.id}`, 'u1')
-    expect(screen.getByText('This request is closed and can no longer change.')).toBeTruthy()
+    expect(await screen.findByText('This request is closed and can no longer change.')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Cancel request' })).toBeNull()
   })
 
   it('keeps vendor offering changes visible publicly without rewriting old orders', async () => {
     const user = userEvent.setup()
     const app = open('/vendor/offerings', 'user-v1')
-    await user.click(screen.getByRole('button', { name: 'Edit Chicken sandwich' }))
+    await click(user, 'Edit Chicken sandwich')
     const dialog = within(screen.getByRole('dialog'))
     await user.clear(dialog.getByLabelText('Listed price in SAR', { exact: false }))
     await user.type(dialog.getByLabelText('Listed price in SAR', { exact: false }), '19')
@@ -56,10 +112,10 @@ describe('combined app workflows', () => {
     expect(saved().requests.find(item => item.id === 'ORD-1001').items[0].price).toBe(15)
     app.unmount()
     open('/vendors/v1', null)
-    expect(screen.getByText('SAR 19.00')).toBeTruthy()
+    expect(await screen.findByText('SAR 19.00')).toBeTruthy()
   })
 
-  it('publishes a club submission through the mocked admin API boundary into the Phase 4 public feed', async () => {
+  it('shows an admin-approved club submission in the feed through the mocked API', async () => {
     const user = userEvent.setup()
     let app = open('/club-events', 'u2')
     await click(user, 'New submission')
@@ -71,27 +127,7 @@ describe('combined app workflows', () => {
     await waitFor(() => expect(saved().events.find(item => item.title === 'Resubmission meetup')?.status).toBe('pending'))
     const event = saved().events.find(item => item.title === 'Resubmission meetup')
     app.unmount()
-    // Only the admin workspace has moved to the API in Ibrahim's branch.
-    // Simulate that boundary; visitor submission/public feed remain teammates' Phase 4 code.
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, options = {}) => {
-      const data = saved(), path = new URL(url).pathname.replace('/api/admin', '')
-      let body
-      if (options.method === 'PATCH') {
-        const changes = JSON.parse(options.body)
-        data.events = data.events.map(e => e.id !== event.id ? e : { ...e, ...(path.endsWith('/review') ? { status: changes.decision === 'approve' ? 'approved' : 'rejected' } : changes) })
-        localStorage.setItem('mallhub-demo', JSON.stringify(data))
-        body = { event: data.events.find(e => e.id === event.id) }
-      } else {
-        const payloads = {
-          '/dashboard': { vendorCounts: {}, pendingEvents: 1, requests: { total: data.requests.length, byType: {}, byTypeAndStatus: {} }, activity: data.activity },
-          '/vendors': { vendors: data.vendors, categories: data.categories }, '/visitors': { visitors: data.users },
-          '/announcements': { announcements: data.announcements }, '/matches': { matches: data.matches },
-          '/events': { events: data.events }, '/offers': { offers: data.offers },
-        }
-        body = payloads[path]
-      }
-      return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
-    })
+    // The visitor screen still uses the Phase 4 store; the mock HTTP endpoints share it.
     app = open('/admin/events', 'a1')
     const row = (await screen.findByText('Resubmission meetup')).closest('tr')
     await click(user, 'Review / Edit', within(row))
@@ -99,16 +135,16 @@ describe('combined app workflows', () => {
     await waitFor(() => expect(saved().events.find(item => item.id === event.id).status).toBe('approved'))
     app.unmount()
     open('/', null)
-    expect(screen.getByRole('heading', { name: 'Resubmission meetup' })).toBeTruthy()
+    expect(await screen.findByRole('heading', { name: 'Resubmission meetup' })).toBeTruthy()
   })
 
-  it('rejects access to another visitor request and prevents vendor access to admin pages', () => {
+  it('rejects access to another visitor request and prevents vendor access to admin pages', async () => {
     const app = open('/requests/ORD-1002', 'u1')
-    expect(screen.getByRole('heading', { name: 'Request not found' })).toBeTruthy()
+    expect(await screen.findByRole('heading', { name: 'Request not found' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Cancel request' })).toBeNull()
     app.unmount()
     open('/admin/vendors', 'user-v1')
-    expect(screen.getByRole('heading', { name: 'Access restricted' })).toBeTruthy()
+    expect(await screen.findByRole('heading', { name: 'Access restricted' })).toBeTruthy()
   })
 
   it('requires a future confirmed laundry pickup time and saves it for the visitor', async () => {
@@ -130,6 +166,7 @@ describe('combined app workflows', () => {
     expect(saved().requests.find(item => item.id === 'LAU-1005').confirmedAt).toBeTruthy()
     app.unmount()
     open('/requests/LAU-1005', 'u2')
+    await screen.findByRole('heading', { name: /LAU-1005/ })
     expect(screen.queryByText('Awaiting vendor confirmation')).toBeNull()
   })
 })

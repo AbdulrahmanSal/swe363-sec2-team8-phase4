@@ -24,6 +24,6 @@ describe('admin HTTP client', () => {
   })
   it('reports network failure without returning mock records', async () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('offline')))
-    await expect(api.getEvents()).rejects.toThrow('Cannot reach the API')
+    await expect(api.getEvents()).rejects.toMatchObject({ name: 'ApiError', code: 'NETWORK_ERROR' })
   })
 })

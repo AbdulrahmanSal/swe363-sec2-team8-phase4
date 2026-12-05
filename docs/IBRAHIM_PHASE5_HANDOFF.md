@@ -32,8 +32,8 @@ These are incremental pieces of one AI-assisted implementation session, not evid
 ## Before merging / submitting
 
 - [ ] Run `server/tests/api/admin.test.js` and the existing auth/request integration suites on a machine that allows MongoDB to start. This environment blocked it; mock-based tests do not replace this check.
-- [ ] Merge Mohammed's API-based AuthContext, then verify actual browser login, token expiration/sign-out, and every admin screen against MongoDB. The Phase 4 mock login is not sufficient.
-- [ ] Verify a new club submission after Abdulrahman's `/api/events` lands. Seeded event review does not test that submission path.
+- [ ] Verify actual browser login, token expiration/sign-out, and every admin screen against MongoDB with Mohammed's merged API-based AuthContext.
+- [ ] Verify a new club submission after the visitor screen connects to Abdulrahman's merged `/api/events` backend. Seeded event review does not test that submission path.
 - [ ] Import the Admin Postman folder into Khaled's shared collection. Run the read/write examples against a test database and retain actual results.
 - [ ] Ask Khaled to review Ibrahim's PR into `dev`; no PR or remote push is created by this local implementation.
 - [ ] Export the full real AI conversation into the Phase 5 evidence ZIP. This file and AI_USAGE are not substitutes for that conversation.
