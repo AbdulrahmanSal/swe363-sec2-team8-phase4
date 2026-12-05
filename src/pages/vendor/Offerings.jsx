@@ -1,51 +1,81 @@
 import { useState } from 'react'
+import { createOffering, getOfferings, removeOffering as removeOfferingApi, updateOffering } from '../../api/vendor.js'
 import { useAuth } from '../../context/AuthContext.jsx'
-import { useData } from '../../context/DataContext.jsx'
-import { money, uid } from '../../utils/format.js'
+import useApi from '../../hooks/useApi.js'
+import { money } from '../../utils/format.js'
 import useToastMessage from './useToastMessage.js'
-import { AccessRestricted, ConfirmDialog, EmptyState, ErrorSummary, FormField, Modal, PageHeader, StatusBadge, Toast } from './VendorUi.jsx'
-import { validateOffering } from './vendorUtils.js'
+import {
+  AccessRestricted,
+  ConfirmDialog,
+  EmptyState,
+  ErrorSummary,
+  FormField,
+  LoadError,
+  LoadingState,
+  Modal,
+  PageHeader,
+  StatusBadge,
+  Toast,
+} from './VendorUi.jsx'
+import { toFormErrors, validateOffering } from './vendorUtils.js'
 import './vendor.css'
 
-/** S14 · Offerings manager (VEN04) */
+/** S14 · Offerings manager (VEN04). The list and every change go through /api/vendor/offerings. */
 export default function Offerings() {
-  const { user, role, ownVendor } = useAuth()
-  const { data, add, update, logActivity } = useData()
-  const [editing, setEditing] = useState(null) // null | 'new' | offering record
-  const [removing, setRemoving] = useState(null)
-  const [toast, showToast] = useToastMessage()
-
+  const { role, ownVendor } = useAuth()
   if (role !== 'vendor' || !ownVendor) {
     return <AccessRestricted message="Sign in with a vendor representative account to manage offerings." />
   }
+  return <OfferingsManager key={ownVendor.id} vendor={ownVendor} />
+}
 
-  const offerings = data.offerings.filter((o) => o.vendorId === ownVendor.id && !o.removed)
+function OfferingsManager({ vendor: ownVendor }) {
+  const { data, error, loading, reload } = useApi(getOfferings)
+  const [editing, setEditing] = useState(null) // null | 'new' | offering record
+  const [removing, setRemoving] = useState(null)
+  const [busyId, setBusyId] = useState(null)
+  const [toast, showToast] = useToastMessage()
+  const offerings = data?.offerings ?? []
 
-  function toggleAvailable(o) {
-    update('offerings', o.id, { available: !o.available })
-    logActivity(`Availability updated for ${o.name}`, user.name)
-    showToast(`${o.name} is now ${o.available ? 'unavailable' : 'available'}.`)
+  async function toggleAvailable(o) {
+    setBusyId(o.id)
+    try {
+      await updateOffering(o.id, { available: !o.available })
+      reload()
+      showToast(`${o.name} is now ${o.available ? 'unavailable' : 'available'}.`)
+    } catch (err) {
+      showToast(err.message)
+    } finally {
+      setBusyId(null)
+    }
   }
 
-  function removeOffering(o) {
-    // Kept with a removed flag so past orders and bookings still show what was requested.
-    update('offerings', o.id, { removed: true, available: false })
-    logActivity(`Offering removed: ${o.name}`, user.name)
+  // Throws on failure, so the confirmation dialog stays open and shows the message.
+  async function removeOffering(o) {
+    // The server keeps it with a removed flag so past orders and bookings still show what was requested.
+    await removeOfferingApi(o.id)
+    reload()
     showToast('Offering removed. Existing request history is unchanged.')
   }
 
-  function saveOffering(values) {
+  /** Returns { ok } or { errors } so the form can show the server's field messages. */
+  async function saveOffering(values) {
     const record = {
       name: values.name.trim(),
       description: values.description.trim(),
       price: String(values.price).trim() === '' ? null : Math.round(Number(values.price) * 100) / 100,
       available: values.available,
     }
-    if (editing === 'new') add('offerings', { id: uid('o'), vendorId: ownVendor.id, removed: false, ...record })
-    else update('offerings', editing.id, record)
-    logActivity(`Offering saved: ${record.name}`, user.name)
+    try {
+      if (editing === 'new') await createOffering(record)
+      else await updateOffering(editing.id, record)
+    } catch (err) {
+      return { errors: toFormErrors(err) }
+    }
     setEditing(null)
+    reload()
     showToast('Offering saved.')
+    return { ok: true }
   }
 
   return (
@@ -64,7 +94,13 @@ export default function Offerings() {
       />
 
       <section className="panel">
-        {offerings.length ? (
+        {!data ? (
+          loading ? (
+            <LoadingState message="Loading offerings…" />
+          ) : (
+            <LoadError title="Could not load offerings" error={error} retry={reload} />
+          )
+        ) : offerings.length ? (
           <div className="tablewrap vd-table">
             <table>
               <caption className="visuallyhidden">Offerings for {ownVendor.name}</caption>
@@ -100,6 +136,7 @@ export default function Offerings() {
                           type="button"
                           className="small"
                           onClick={() => toggleAvailable(o)}
+                          disabled={busyId === o.id}
                           aria-label={`${o.available ? 'Mark unavailable' : 'Make available'}: ${o.name}`}
                         >
                           {o.available ? 'Mark unavailable' : 'Make available'}
@@ -162,13 +199,17 @@ function OfferingForm({ offering, vendorType, onSave, onClose }) {
   const priceRequired = ['restaurant', 'barber'].includes(vendorType)
   const set = (field) => (e) => setForm((f) => ({ ...f, [field]: e.target.value }))
 
-  function submit(e) {
+  async function submit(e) {
     e.preventDefault()
     const found = validateOffering(form, vendorType)
     setErrors(found)
     if (Object.keys(found).length) return
     setSaving(true)
-    onSave(form)
+    const result = await onSave(form)
+    if (result?.errors) {
+      setErrors(result.errors)
+      setSaving(false)
+    }
   }
 
   return (

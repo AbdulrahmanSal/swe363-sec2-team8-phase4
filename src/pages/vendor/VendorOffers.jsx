@@ -1,43 +1,66 @@
 import { useState } from 'react'
+import { createOffer, getOffers, removeOffer as removeOfferApi, updateOffer } from '../../api/vendor.js'
 import { useAuth } from '../../context/AuthContext.jsx'
-import { useData } from '../../context/DataContext.jsx'
-import { dt, fmt, fromLocalInput, toLocalInput, uid } from '../../utils/format.js'
+import useApi from '../../hooks/useApi.js'
+import { dt, fmt, fromLocalInput, toLocalInput } from '../../utils/format.js'
 import useToastMessage from './useToastMessage.js'
-import { AccessRestricted, ConfirmDialog, EmptyState, ErrorSummary, FormField, Modal, PageHeader, StatusBadge, Toast } from './VendorUi.jsx'
-import { newestFirst, offerState, validateOffer } from './vendorUtils.js'
+import {
+  AccessRestricted,
+  ConfirmDialog,
+  EmptyState,
+  ErrorSummary,
+  FormField,
+  LoadError,
+  LoadingState,
+  Modal,
+  PageHeader,
+  StatusBadge,
+  Toast,
+} from './VendorUi.jsx'
+import { OFFER_STATE_LABEL, toFormErrors, validateOffer } from './vendorUtils.js'
 import './vendor.css'
 
-/** S16 · Vendor offers (VEN06, ADM08) */
+/** S16 · Vendor offers (VEN06, ADM08). The list, with each offer's state, and every change go through /api/vendor/offers. */
 export default function VendorOffers() {
-  const { user, role, ownVendor } = useAuth()
-  const { data, add, update, logActivity } = useData()
-  const [editing, setEditing] = useState(null) // null | 'new' | offer record
-  const [removing, setRemoving] = useState(null)
-  const [toast, showToast] = useToastMessage()
-
+  const { role, ownVendor } = useAuth()
   if (role !== 'vendor' || !ownVendor) {
     return <AccessRestricted message="Sign in with a vendor representative account to manage offers." />
   }
+  return <OffersManager key={ownVendor.id} vendor={ownVendor} />
+}
 
-  const offers = data.offers.filter((f) => f.vendorId === ownVendor.id).sort(newestFirst('startAt'))
+function OffersManager({ vendor: ownVendor }) {
+  const { data, error, loading, reload } = useApi(getOffers)
+  const [editing, setEditing] = useState(null) // null | 'new' | offer record
+  const [removing, setRemoving] = useState(null)
+  const [toast, showToast] = useToastMessage()
+  // Newest start first, as sent by the server.
+  const offers = data?.offers ?? []
 
-  function saveOffer(values) {
+  /** Returns { ok } or { errors } so the form can show the server's field messages. */
+  async function saveOffer(values) {
     const record = {
       title: values.title.trim(),
       description: values.description.trim(),
       startAt: values.startAt,
       endAt: values.endAt,
     }
-    if (editing === 'new') add('offers', { id: uid('f'), vendorId: ownVendor.id, removed: false, removedReason: '', ...record })
-    else update('offers', editing.id, record)
-    logActivity(`Offer saved: ${record.title}`, user.name)
+    try {
+      if (editing === 'new') await createOffer(record)
+      else await updateOffer(editing.id, record)
+    } catch (err) {
+      return { errors: toFormErrors(err) }
+    }
     setEditing(null)
+    reload()
     showToast('Offer saved. Its state follows the scheduled dates.')
+    return { ok: true }
   }
 
-  function removeOffer(offer) {
-    update('offers', offer.id, { removed: true, removedReason: 'Removed by vendor.' })
-    logActivity(`Offer removed: ${offer.title}`, user.name)
+  // Throws on failure, so the confirmation dialog stays open and shows the message.
+  async function removeOffer(offer) {
+    await removeOfferApi(offer.id)
+    reload()
     showToast('Offer removed from the feed and your public profile.')
   }
 
@@ -57,7 +80,13 @@ export default function VendorOffers() {
       />
 
       <section className="panel">
-        {offers.length ? (
+        {!data ? (
+          loading ? (
+            <LoadingState message="Loading offers…" />
+          ) : (
+            <LoadError title="Could not load offers" error={error} retry={reload} />
+          )
+        ) : offers.length ? (
           <div className="tablewrap vd-table">
             <table>
               <caption className="visuallyhidden">Offers for {ownVendor.name}</caption>
@@ -71,7 +100,7 @@ export default function VendorOffers() {
               </thead>
               <tbody>
                 {offers.map((f) => {
-                  const state = offerState(f)
+                  const state = OFFER_STATE_LABEL[f.state] ?? f.state
                   return (
                     <tr key={f.id}>
                       <td data-label="Offer">
@@ -154,14 +183,18 @@ function OfferForm({ offer, onSave, onClose }) {
   const [saving, setSaving] = useState(false)
   const set = (field) => (e) => setForm((f) => ({ ...f, [field]: e.target.value }))
 
-  function submit(e) {
+  async function submit(e) {
     e.preventDefault()
     const values = { ...form, startAt: fromLocalInput(form.start), endAt: fromLocalInput(form.end) }
     const found = validateOffer(values)
     setErrors(found)
     if (Object.keys(found).length) return
     setSaving(true)
-    onSave(values)
+    const result = await onSave(values)
+    if (result?.errors) {
+      setErrors(result.errors)
+      setSaving(false)
+    }
   }
 
   return (

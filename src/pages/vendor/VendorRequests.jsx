@@ -1,9 +1,10 @@
 import { useSearchParams } from 'react-router-dom'
+import { listRequests } from '../../api/requests.js'
 import { useAuth } from '../../context/AuthContext.jsx'
-import { useData } from '../../context/DataContext.jsx'
+import useApi from '../../hooks/useApi.js'
 import RequestTable from './RequestTable.jsx'
-import { AccessRestricted, EmptyState, FormField, Metric, PageHeader } from './VendorUi.jsx'
-import { REQUEST_TYPE_SHORT, countRequests, matchesStatus } from './vendorUtils.js'
+import { AccessRestricted, EmptyState, FormField, LoadError, LoadingState, Metric, PageHeader } from './VendorUi.jsx'
+import { REQUEST_TYPE_SHORT } from './vendorUtils.js'
 import './vendor.css'
 
 const STATUS_OPTIONS = [
@@ -15,24 +16,35 @@ const STATUS_OPTIONS = [
   { value: 'Cancelled', label: 'Cancelled' },
 ]
 
-const byNewest = (a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt) || a.id.localeCompare(b.id)
+/** The requests API filters by `group` (pending, active, completed) or by one exact `status`. */
+const GROUPS = ['pending', 'active', 'completed']
+function toQuery(type, status) {
+  const query = { limit: 100 }
+  if (type !== 'all') query.type = type
+  if (GROUPS.includes(status)) query.group = status
+  else if (status !== 'all') query.status = status
+  return query
+}
 
-/** S15 · Customer requests (VEN05). Filters live in the URL (?type=barber&status=pending) so S12's View links work. */
+/**
+ * S15 · Customer requests (VEN05). Filters live in the URL (?type=barber&status=pending) so S12's View links work.
+ * The list and the counters come from GET /api/requests, which returns only this business's requests.
+ */
 export default function VendorRequests() {
   const { role, ownVendor } = useAuth()
-  const { data } = useData()
   const [params, setParams] = useSearchParams()
+  const type = params.get('type') || 'all'
+  const status = params.get('status') || 'all'
+  const isVendor = role === 'vendor' && Boolean(ownVendor)
+  const result = useApi((signal) => (isVendor ? listRequests(toQuery(type, status), signal) : null), [isVendor, ownVendor?.id, type, status])
 
-  if (role !== 'vendor' || !ownVendor) {
+  if (!isVendor) {
     return <AccessRestricted message="Sign in with a vendor representative account to see customer requests." />
   }
 
-  const type = params.get('type') || 'all'
-  const status = params.get('status') || 'all'
-
-  const own = data.requests.filter((r) => r.vendorId === ownVendor.id)
-  const counts = countRequests(own)
-  const shown = own.filter((r) => (type === 'all' || r.type === type) && matchesStatus(r, status)).sort(byNewest)
+  const shown = result.data?.requests ?? []
+  const counts = result.data?.counts ?? { pending: 0, active: 0, completed: 0, closed: 0 }
+  const anyRequests = Object.values(counts).some((n) => n > 0)
 
   // An exact status from a shared link (e.g. ?status=Preparing) still appears in the dropdown.
   const statusOptions = STATUS_OPTIONS.some((o) => o.value === status)
@@ -81,24 +93,36 @@ export default function VendorRequests() {
           </FormField>
         </div>
 
-        <p className="visuallyhidden" role="status">
-          {shown.length} {shown.length === 1 ? 'request' : 'requests'} shown
-        </p>
-
-        {shown.length ? (
-          <RequestTable requests={shown} users={data.users} caption={`Customer requests for ${ownVendor.name}`} />
-        ) : own.length ? (
-          <EmptyState
-            title="No requests match these filters"
-            message="Try another request type or status."
-            action={
-              <button type="button" onClick={() => setParams({}, { replace: true })}>
-                Clear filters
-              </button>
-            }
-          />
+        {result.loading ? (
+          <LoadingState message="Loading requests…" />
+        ) : result.error ? (
+          <LoadError title="Could not load requests" error={result.error} retry={result.reload} />
         ) : (
-          <EmptyState title="No customer requests yet" message="Orders, appointments and pickup requests for your business will appear here." />
+          <>
+            <p className="visuallyhidden" role="status">
+              {shown.length} {shown.length === 1 ? 'request' : 'requests'} shown
+            </p>
+            {result.data.total > shown.length && (
+              <p className="tiny muted">
+                Showing the newest {shown.length} of {result.data.total} requests. Narrow the filters to find older ones.
+              </p>
+            )}
+            {shown.length ? (
+              <RequestTable requests={shown} caption={`Customer requests for ${ownVendor.name}`} />
+            ) : anyRequests ? (
+              <EmptyState
+                title="No requests match these filters"
+                message="Try another request type or status."
+                action={
+                  <button type="button" onClick={() => setParams({}, { replace: true })}>
+                    Clear filters
+                  </button>
+                }
+              />
+            ) : (
+              <EmptyState title="No customer requests yet" message="Orders, appointments and pickup requests for your business will appear here." />
+            )}
+          </>
         )}
       </section>
     </section>
