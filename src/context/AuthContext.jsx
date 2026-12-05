@@ -1,92 +1,143 @@
-/**
- * Signed-in user (T06). Must sit inside <DataProvider>.
- *
- *   const { user, role, ownVendor, login, logout, loginAs, register, updateName, changePassword } = useAuth()
- *
- *   user       the signed-in account, or null for guests
- *   role       'guest' | 'visitor' | 'vendor' | 'admin'
- *   ownVendor  for vendor accounts, their business record; otherwise null
- *   login({ email, password })  → { ok: true, user } | { ok: false, errors: { form } }
- *   loginAs(email)              demo account switcher only (CON01) — skips the password
- *   register({ name, email, password, confirm }) → { ok } | { ok: false, errors: { field: message } }
- *
- * The session is kept in localStorage so a refresh keeps you signed in.
- * A vendor whose business is suspended or archived is signed out automatically (ADM02).
- */
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
-import { useData } from './DataContext.jsx'
-import * as authService from '../data/authService.js'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import * as auth from '../api/auth.js'
+import { ApiError, getToken, onSessionExpired, setToken } from '../api/client.js'
+import { getVendor } from '../api/public.js'
+import { DEMO_ACCOUNTS, DEMO_PASSWORD } from '../data/mockData.js'
 
-const SESSION_KEY = 'mallhub-session'
 const AuthContext = createContext(null)
 
-function loadSession() {
+function failure(error) {
+  return { ok: false, errors: error instanceof ApiError && error.fields ? error.fields : { form: error.message } }
+}
+
+async function withVendorDetails(user, signal) {
+  if (!user.vendor) return user
   try {
-    return localStorage.getItem(SESSION_KEY)
-  } catch {
-    return null
+    const { vendor } = await getVendor(user.vendor.id, signal)
+    return { ...user, vendor }
+  } catch (error) {
+    if (signal?.aborted) throw error
+    // /auth/me supplies a summary even if the public profile endpoint is unavailable.
+    return {
+      ...user,
+      vendor: { weeklyHours: [], description: '', location: '', email: '', phone: '', isOpen: false, ...user.vendor },
+    }
   }
 }
 
 export function AuthProvider({ children }) {
-  const { data, setCollection } = useData()
-  const [userId, setUserId] = useState(loadSession)
+  const [user, setUser] = useState(null)
+  const [loading, setLoading] = useState(() => Boolean(getToken()))
+  const [sessionError, setSessionError] = useState(null)
+  const [restoreAttempt, setRestoreAttempt] = useState(0)
+  const operation = useRef(0)
+
+  const clearUser = useCallback(() => {
+    setUser(null)
+    setLoading(false)
+    setSessionError(null)
+  }, [])
+  const logout = useCallback(() => {
+    operation.current += 1
+    setToken(null)
+    clearUser()
+  }, [clearUser])
+
+  const retrySession = useCallback(() => setRestoreAttempt((attempt) => attempt + 1), [])
+
+  useEffect(() => onSessionExpired(clearUser), [clearUser])
 
   useEffect(() => {
-    try {
-      if (userId) localStorage.setItem(SESSION_KEY, userId)
-      else localStorage.removeItem(SESSION_KEY)
-    } catch {
-      // Storage unavailable: the session just won't survive a refresh.
+    const token = getToken()
+    if (!token) return
+    const controller = new AbortController()
+    const { signal } = controller
+    const attempt = operation.current
+    const current = () => !signal.aborted && attempt === operation.current
+    setLoading(true)
+    setSessionError(null)
+
+    async function restore() {
+      try {
+        const result = await auth.me(signal)
+        const profile = await withVendorDetails(result.user, signal)
+        if (current() && getToken() === token) setUser(profile)
+      } catch (error) {
+        if (!current()) return
+        if (error.status === 401 || error.status === 403) {
+          if (getToken() === token) setToken(null)
+          setUser(null)
+        } else {
+          setSessionError(error)
+        }
+      } finally {
+        if (current()) setLoading(false)
+      }
     }
-  }, [userId])
 
-  const found = data.users.find((u) => u.id === userId) ?? null
-  const ownVendor = found?.role === 'vendor' ? (data.vendors.find((v) => v.id === found.vendorId) ?? null) : null
-  // A vendor account loses access as soon as its business stops being Active.
-  const user = found?.role === 'vendor' && ownVendor?.accountStatus !== 'active' ? null : found
-  const role = user?.role ?? 'guest'
+    void restore()
+    return () => controller.abort()
+  }, [restoreAttempt])
 
-  const login = useCallback(
-    (input) => {
-      const result = authService.login(data, input)
-      if (result.ok) setUserId(result.user.id)
-      return result
-    },
-    [data],
-  )
+  const login = useCallback(async (input) => {
+    const attempt = ++operation.current
+    setSessionError(null)
+    try {
+      const result = await auth.login(input)
+      const profile = await withVendorDetails(result.user)
+      if (attempt !== operation.current) return { ok: false, errors: { form: 'Sign-in was cancelled.' } }
+      setToken(result.token)
+      setUser(profile)
+      return { ok: true, user: profile }
+    } catch (error) {
+      return failure(error)
+    } finally {
+      if (attempt === operation.current) setLoading(false)
+    }
+  }, [])
 
-  const loginAs = useCallback(
-    (email) => {
-      const target = data.users.find((u) => u.email === email)
-      if (target) setUserId(target.id)
-    },
-    [data],
-  )
+  const loginAs = useCallback((email) => {
+    if (!DEMO_ACCOUNTS.some((account) => account.email === email)) {
+      return Promise.resolve({ ok: false, errors: { form: 'Choose a demo account.' } })
+    }
+    return login({ email, password: DEMO_PASSWORD })
+  }, [login])
 
-  const logout = useCallback(() => setUserId(null), [])
+  const register = useCallback(async (input) => {
+    try {
+      await auth.register(input)
+      return { ok: true }
+    } catch (error) {
+      return failure(error)
+    }
+  }, [])
 
-  /** Run an authService function that returns new data, and save it. */
-  const save = useCallback(
-    (result) => {
-      if (result.ok) setCollection('users', result.data.users)
-      if (result.ok && result.data.activity !== data.activity) setCollection('activity', result.data.activity)
-      return result.ok ? { ok: true } : result
-    },
-    [data.activity, setCollection],
-  )
+  const updateName = useCallback(async (name) => {
+    const attempt = operation.current
+    try {
+      const result = await auth.updateName(name)
+      if (attempt === operation.current) {
+        setUser((current) => current?.id === result.user.id ? { ...current, ...result.user, vendor: current.vendor } : current)
+      }
+      return { ok: true }
+    } catch (error) {
+      return failure(error)
+    }
+  }, [])
 
-  const register = useCallback((input) => save(authService.register(data, input)), [data, save])
-  const updateName = useCallback((name) => save(authService.updateName(data, { userId, name })), [data, save, userId])
-  const changePassword = useCallback(
-    (input) => save(authService.changePassword(data, { userId, ...input })),
-    [data, save, userId],
-  )
+  const changePassword = useCallback(async (input) => {
+    try {
+      await auth.changePassword(input)
+      return { ok: true }
+    } catch (error) {
+      return failure(error)
+    }
+  }, [])
 
-  const value = useMemo(
-    () => ({ user, role, ownVendor, login, loginAs, logout, register, updateName, changePassword }),
-    [user, role, ownVendor, login, loginAs, logout, register, updateName, changePassword],
-  )
+  const value = useMemo(() => ({
+    user, role: user?.role ?? 'guest', ownVendor: user?.vendor ?? null,
+    login, loginAs, logout, register, updateName, changePassword, loading, sessionError, retrySession,
+  }), [user, login, loginAs, logout, register, updateName, changePassword, loading, sessionError, retrySession])
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }
