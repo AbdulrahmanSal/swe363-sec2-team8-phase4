@@ -25,6 +25,26 @@ function mockApi(url, request) {
     user.vendor = data.vendors.find((vendor) => vendor.id === user.vendorId)
     return Promise.resolve(Response.json({ user }))
   }
+  if (pathname.startsWith('/api/admin/')) {
+    const path = pathname.slice('/api/admin'.length)
+    if (request.method === 'PATCH' && /^\/events\/[^/]+(\/review)?$/.test(path)) {
+      const [, , id, action] = path.split('/')
+      const changes = JSON.parse(request.body)
+      data.events = data.events.map(event => event.id !== id ? event : {
+        ...event,
+        ...(action === 'review' ? { status: changes.decision === 'approve' ? 'approved' : 'rejected' } : changes),
+      })
+      localStorage.setItem('mallhub-demo', JSON.stringify(data))
+      return Promise.resolve(Response.json({ event: data.events.find(event => event.id === id) }))
+    }
+    const payloads = {
+      '/dashboard': { vendorCounts: {}, pendingEvents: 1, requests: { total: data.requests.length, byType: {}, byTypeAndStatus: {} }, activity: data.activity },
+      '/vendors': { vendors: data.vendors, categories: data.categories }, '/visitors': { visitors: data.users },
+      '/announcements': { announcements: data.announcements }, '/matches': { matches: data.matches },
+      '/events': { events: data.events }, '/offers': { offers: data.offers },
+    }
+    if (Object.hasOwn(payloads, path)) return Promise.resolve(Response.json(payloads[path]))
+  }
   if (pathname.startsWith('/api/vendors/')) {
     const id = pathname.split('/').at(-1)
     const vendor = data.vendors.find((record) => record.id === id)
@@ -157,7 +177,7 @@ describe('combined app workflows', () => {
     expect(await screen.findByText('SAR 19.00')).toBeTruthy()
   })
 
-  it('publishes a club submission through the real admin adapter into the public feed', async () => {
+  it('shows an admin-approved club submission in the feed through the mocked API', async () => {
     const user = userEvent.setup()
     let app = open('/club-events', 'u2')
     await click(user, 'New submission')
@@ -169,6 +189,7 @@ describe('combined app workflows', () => {
     await waitFor(() => expect(saved().events.find(item => item.title === 'Resubmission meetup')?.status).toBe('pending'))
     const event = saved().events.find(item => item.title === 'Resubmission meetup')
     app.unmount()
+    // The visitor screen still uses the Phase 4 store; the mock HTTP endpoints share it.
     app = open('/admin/events', 'a1')
     const row = (await screen.findByText('Resubmission meetup')).closest('tr')
     await click(user, 'Review / Edit', within(row))

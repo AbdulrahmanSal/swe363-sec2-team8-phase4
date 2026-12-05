@@ -308,7 +308,12 @@ export function useSaving() {
     try {
       await task();
     } catch (e) {
-      onError?.(e.message || "Unable to save. Please try again.");
+      const fields = { ...e.fields };
+      for (const [key, message] of Object.entries(fields)) {
+        const day = /^weeklyHours\.(\d+)\./.exec(key);
+        if (day) fields[`hours${day[1]}`] = message;
+      }
+      onError?.(e.message || "Unable to save. Please try again.", fields);
     } finally {
       lock.current = false;
       setBusy(false);
@@ -344,7 +349,7 @@ export function ConfirmDialog({
           }
           run(
             () => onConfirm(text.trim()),
-            (message) => setErrors({ save: message }),
+            (message, fields) => setErrors({ save: message, ...fields }),
           );
         }}
       >

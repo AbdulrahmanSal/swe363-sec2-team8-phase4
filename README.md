@@ -620,6 +620,118 @@ curl -X DELETE http://localhost:5000/api/events/<event id> -H "Authorization: Be
 
 `422` once the event has been approved or rejected (also if the administrator reviews it at the same moment); `404` for someone else's event; `400` for an empty edit or a malformed id.
 
+### Admin API — Ibrahim (Phase 5)
+
+All 22 endpoints below require an **administrator JWT** using the existing login API. Routes are mounted under `/api/admin`; visitors and vendor representatives receive `403`, guests `401`. Input and record errors use the common error format above. The admin module does not implement Khaled's category CRUD or change the shared auth/request models.
+
+Example values: `:id` is a real MongoDB id from a preceding list/create response. `T` means `2030-12-10T12:00:00.000Z`, an illustrative future timestamp, not a literal string to send. Responses below show relevant fields, not every timestamp. Successful POSTs return `201`; other successful calls return `200`.
+
+| Method | Path under `/api/admin` | Example request / query | Example response |
+|---|---|---|---|
+| GET | `/dashboard` | No body | `{"vendorCounts":{"pending":1,"active":5,"suspended":1,"archived":0},"pendingEvents":1,"requests":{"total":19,"byType":{"restaurant":7,"barber":6,"laundry":6},"byStatus":{"Pending":5},"byTypeAndStatus":{"restaurant":{"Pending":2}}},"activity":[]}` |
+| GET | `/activity` | `?limit=10` | `{"activity":[{"id":"...","actor":"Mall Administrator","text":"Approved club event: Meetup","at":"..."}]}` |
+| GET | `/vendors` | `?search=Campus&status=active` | `{"vendors":[{"id":"...","name":"Campus Bites","categoryName":"Restaurants","representative":{"id":"...","name":"Representative","email":"v1@demo.test","vendorId":"...","role":"vendor"}}],"categories":[{"id":"...","name":"Restaurants"}]}` |
+| POST | `/vendors` | Full example below | `{"vendor":{"id":"...","name":"New shop","accountStatus":"pending","isOpen":false},"representative":{"id":"...","name":"Sample representative","email":"new-vendor@demo.test","role":"vendor","vendorId":"..."}}` |
+| PATCH | `/vendors/:id` | `{"name":"Updated shop","location":"Unit 10","representative":"Updated representative"}` | `{"vendor":{"id":"...","name":"Updated shop","location":"Unit 10"}}` |
+| PATCH | `/vendors/:id/status` | `{"action":"approve"}` | `{"vendor":{"id":"...","accountStatus":"active"}}` |
+| GET | `/announcements` | No body | `{"announcements":[{"id":"...","title":"Notice","message":"Welcome","publishAt":"...","state":"Scheduled","removed":false}]}` |
+| POST | `/announcements` | `{"title":"Notice","message":"Welcome","publishAt":"2030-12-10T12:00:00.000Z"}` | `{"announcement":{"id":"...","title":"Notice","state":"Scheduled"}}` |
+| PATCH | `/announcements/:id` | `{"message":"Updated notice"}` | `{"announcement":{"id":"...","message":"Updated notice","state":"Scheduled"}}` |
+| DELETE | `/announcements/:id` | No body | `{"announcement":{"id":"...","removed":true,"state":"Removed"}}` |
+| GET | `/matches` | No body | `{"matches":[{"id":"...","teamA":"A","teamB":"B","state":"Scheduled"}]}` |
+| POST | `/matches` | `{"teamA":"A","teamB":"B","location":"Food court","publishAt":"2030-12-09T12:00:00.000Z","matchAt":"2030-12-10T12:00:00.000Z"}` | `{"match":{"id":"...","teamA":"A","teamB":"B","state":"Scheduled"}}` |
+| PATCH | `/matches/:id` | `{"location":"Central atrium"}` | `{"match":{"id":"...","location":"Central atrium","state":"Scheduled"}}` |
+| DELETE | `/matches/:id` | No body | `{"match":{"id":"...","removed":true,"state":"Removed"}}` |
+| GET | `/visitors` | `?search=ahmed` | `{"visitors":[{"id":"...","name":"Ahmed","email":"visitor@demo.test","role":"visitor","club":""}]}` |
+| PUT | `/users/:id/club` | `{"club":"Computing Club"}` | `{"user":{"id":"...","role":"visitor","club":"Computing Club"}}` |
+| DELETE | `/users/:id/club` | No body | `{"user":{"id":"...","role":"visitor","club":""}}` |
+| GET | `/events` | `?status=pending` | `{"events":[{"id":"...","title":"Meetup","club":"Computing Club","status":"pending"}]}` |
+| PATCH | `/events/:id` | `{"title":"Updated meetup","location":"Mall atrium"}` | `{"event":{"id":"...","title":"Updated meetup","status":"pending"}}` |
+| PATCH | `/events/:id/review` | `{"decision":"reject","reason":"Please clarify the location."}` | `{"event":{"id":"...","status":"rejected","rejectReason":"Please clarify the location."}}` |
+| GET | `/offers` | `?vendorId=<id>&state=active` | `{"offers":[{"id":"...","title":"Lunch offer","vendorId":"...","vendorName":"Campus Bites","state":"active"}]}` |
+| PATCH | `/offers/:id/remove` | `{"reason":"Promotion details are incomplete."}` | `{"offer":{"id":"...","removed":true,"removedReason":"Promotion details are incomplete."}}` |
+
+Dashboard counts above are illustrative, not a statement about the current database. `requests.byStatus` and `byTypeAndStatus` include every status present in stored requests. Activity defaults to 20 entries and accepts integer limits 1–100; dashboard activity is limited to 10. Search strings are literal, case-insensitive, bounded text (regex characters are escaped).
+
+#### Creating a vendor account
+
+Send this body to `POST /api/admin/vendors`, using an existing category id. The password is a sample for a test account only.
+
+```json
+{
+  "representative": "Sample representative",
+  "loginEmail": "new-vendor@demo.test",
+  "password": "Example123",
+  "name": "New shop",
+  "type": "store",
+  "categoryId": "<existing-category-id>",
+  "location": "Unit 9",
+  "description": "Campus shop",
+  "weeklyHours": [
+    {"day":"Sunday","open":"10:00","close":"22:00","closed":false},
+    {"day":"Monday","open":"10:00","close":"22:00","closed":false},
+    {"day":"Tuesday","open":"10:00","close":"22:00","closed":false},
+    {"day":"Wednesday","open":"10:00","close":"22:00","closed":false},
+    {"day":"Thursday","open":"10:00","close":"22:00","closed":false},
+    {"day":"Friday","open":"10:00","close":"22:00","closed":false},
+    {"day":"Saturday","open":"10:00","close":"22:00","closed":false}
+  ]
+}
+```
+
+Rules and failure cases:
+
+- New businesses always start pending and closed. Passwords use the registration strength rule and bcrypt's 72-byte limit; hashes and plaintext passwords are never returned. The representative's email must be unique (`409`, `fields.loginEmail`). If account creation fails, the newly-created business is removed again. This compensation supports standalone MongoDB without requiring a replica set; it is not a crash-atomic database transaction.
+- Vendor PATCH accepts business fields and the representative display name, never their login email, role or password. Category ids must exist; a business with historical requests cannot change type (`422`). Weekly hours contain exactly seven Sunday-first days; `HH:MM`, close after open unless closed. A supplied phone must be `05` plus eight digits.
+- Status actions: approve pending → active; suspend active → suspended; reactivate suspended → active; archive any non-archived business → archived. All other moves are `422`. Compare-and-set protects against concurrent transitions. Suspending/archiving closes new service requests, preserves history, and existing auth middleware rejects the representative's token.
+- Announcements and matches are soft removed. Removed content cannot be edited or restored. Publication after match kick-off is `400` (`fields.publishAt`), including PATCH requests that change only one date.
+- Only visitors can receive club permissions (`422` for other roles); club names cannot be blank. Revoking changes only the account, preserving submitted event club/name snapshots.
+- Only pending events can be edited or reviewed. End must be after start; approval requires a future start (`422`, `fields.startAt`). Rejection needs a non-blank reason (`400`, `fields.reason`). Previously reviewed events remain read-only. Edits and decisions are separate requests: if a decision fails after editing, the UI states that the edits were already saved.
+- Offer states are scheduled / active / expired / removed; exact start is active and exact end is expired. Removal requires a reason, preserves the offer, and cannot overwrite a previous removal reason.
+- Every successful admin mutation uses server-created activity logging; the browser cannot submit arbitrary audit records. The shared foundation's activity helper is best-effort, not a transactional audit ledger. Reads do not create audit entries.
+
+#### Admin frontend integration and teammate dependencies
+
+`src/api/admin.js` contains one function per endpoint. `useAdminData` loads server collections and aggregates; `AdminWorkspace` no longer reads the Phase 4 localStorage database. Existing admin styles are unchanged. The bridge maps page actions to specific endpoints, handles loading/retry, and preserves field errors. Mutations are not retried automatically; a failed refresh after a successful save is shown separately to avoid duplicate submissions.
+
+Admin requests use the shared API client and API-based AuthContext now merged from `dev`. The client takes the API address from `VITE_API_URL`, sends the current Bearer token, and clears an expired session on `401`. No authentication implementation was duplicated in the admin module.
+
+Vendor-list responses include read-only category choices, so Ibrahim's vendor editor does not require Khaled's category CRUD to be finished. Abdulrahman's `/api/events` backend is now available. The visitor submission screen still needs to use that endpoint for full end-to-end integration. Category management remains Khaled's work and should mount above `/admin` in the shared router.
+
+#### Testing the admin API
+
+```bash
+# From the repository root
+npm ci
+npm test
+npm run lint
+npm run build
+
+cd server
+npm ci
+npm test -- tests/unit
+# Real MongoDB integration suite (downloads a test mongod on first run)
+npm test -- tests/api/admin.test.js
+# Or use a MongoDB server you configure privately; helper uses and drops only
+# a uniquely-named kfupm_mall_test_* database, never the application's MONGODB_URI:
+# MONGODB_TEST_URI=mongodb://127.0.0.1:27017 npm test
+```
+
+Verification on 5 December 2026: **59 frontend tests passed**, **111 backend unit/HTTP-contract tests passed**, production build passed, ESLint reported no errors (four existing Fast Refresh warnings). HTTP-contract tests use real Express routing, JWT verification, role checks and validation with mocked model/service boundaries; service-rule tests also mock persistence. These results **do not prove MongoDB persistence**. Real integration testing was blocked by the execution environment: MongoDB 8.2.6 aborted at startup, and MongoDB 7.0.24 reported `open: Operation not permitted`. `server/tests/api/admin.test.js` is provided but must be run against a working MongoDB before merging. No live database, Atlas deployment, Postman run or full browser end-to-end verification is claimed.
+
+For a manual read-only cURL check after logging in privately:
+
+```bash
+curl --fail-with-body http://localhost:5000/api/admin/dashboard \
+  -H 'Authorization: Bearer <your-admin-token>'
+curl --fail-with-body 'http://localhost:5000/api/admin/activity?limit=10' \
+  -H 'Authorization: Bearer <your-admin-token>'
+```
+
+#### Admin Postman folder
+
+Import [`docs/postman/Ibrahim-Admin.postman_collection.json`](./docs/postman/Ibrahim-Admin.postman_collection.json). It contains an **Admin** folder with all 22 requests and JSON examples. Set `baseUrl`, log in with the existing Auth endpoint, and put the returned admin token in the private `token` variable. Fill the id variables from list/create responses. These requests include real writes: use a test database, not production. No token or database URI is included. Khaled's shared collection was not present, so copy this Admin folder into his collection after it merges; this branch does not create or overwrite his shared file. See [Ibrahim's handoff](./docs/IBRAHIM_PHASE5_HANDOFF.md) for remaining checks.
+
 ### Adding a new API area (for teammates)
 
 1. **Model:** use the existing model in `server/src/models/` (all Phase 4 collections are there) or add one and export it from `models/index.js`.

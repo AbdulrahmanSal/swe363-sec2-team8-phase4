@@ -8,6 +8,7 @@ import authRoutes from './auth.routes.js'
 import requestRoutes from './request.routes.js'
 import eventRoutes from './event.routes.js'
 import publicRoutes from './public.routes.js'
+import adminRoutes from './admin.routes.js'
 
 const router = Router()
 
@@ -25,6 +26,6 @@ router.use(publicRoutes) // Mohammed: categories, directory, vendor profiles and
 
 // Teammates: add your routers here, for example
 // router.use('/vendor', vendorRoutes)     // Khaled
-// router.use('/admin', adminRoutes)      // Ibrahim
+router.use('/admin', adminRoutes) // Ibrahim: mall administration (categories router must be mounted above this line)
 
 export default router
