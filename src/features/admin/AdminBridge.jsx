@@ -5,7 +5,6 @@ import {
   useRef,
   useCallback,
 } from "react";
-import { uid } from "./rules";
 import "./admin.css";
 const Context = createContext(null);
 const collections = [
@@ -40,18 +39,8 @@ export function AdminModuleProvider({ auth, data, navigate, children }) {
       );
     return result;
   };
-  const audit = async (text) => {
-    try {
-      await mutate("add", "activity", {
-        id: uid("ACT"),
-        at: new Date().toISOString(),
-        actor: auth.user.name,
-        text,
-      });
-    } catch {
-      notify("Change saved, but the activity log could not be updated.");
-    }
-  };
+  // Audit entries are written by the server, never accepted as client-authored records.
+  const audit = async () => {};
   const normalized = Object.fromEntries(
     collections.map((k) => [k, Array.isArray(data?.[k]) ? data[k] : []]),
   );
@@ -59,6 +48,7 @@ export function AdminModuleProvider({ auth, data, navigate, children }) {
     <Context.Provider
       value={{
         ...normalized,
+        dashboard: data.dashboard,
         user: auth?.user,
         navigate:
           navigate ||
@@ -68,12 +58,15 @@ export function AdminModuleProvider({ auth, data, navigate, children }) {
         add: (c, i) => mutate("add", c, i),
         update: (c, id, v) => mutate("update", c, id, v),
         remove: (c, id) => mutate("remove", c, id),
+        reviewEvent: (id, decision, reason) => data.reviewEvent(id, decision, reason),
         audit,
         notify,
       }}
     >
       <div className="mh-admin">
-        {children}
+        {data.loading && <section className="mh-panel" role="status">Loading admin data…</section>}
+        {data.error && <section className="mh-panel" role="alert"><h2>Admin data could not be refreshed</h2><p>{data.error.message}</p>{data.error.status === 401 && <p>Sign in through the API to continue. The Phase 4 demo switcher does not create an API session.</p>}<button className="mh-btn" onClick={data.reload}>Try again</button></section>}
+        {(!data.loading || data.dashboard) && (!data.error || data.dashboard) && children}
         <div className="mh-toast" role="status" aria-live="polite">
           {toast}
         </div>
