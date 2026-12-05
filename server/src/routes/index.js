@@ -7,6 +7,7 @@ import { dbState } from '../config/db.js'
 import authRoutes from './auth.routes.js'
 import requestRoutes from './request.routes.js'
 import eventRoutes from './event.routes.js'
+import publicRoutes from './public.routes.js'
 
 const router = Router()
 
@@ -20,8 +21,10 @@ router.use('/auth', authRoutes) // Abdulrahman: register, login, profile
 router.use('/requests', requestRoutes) // Abdulrahman: orders, barber bookings, laundry, status changes
 router.use('/events', eventRoutes) // Abdulrahman: club event submissions by club representatives
 
+router.use(publicRoutes) // Mohammed: categories, directory, vendor profiles and feed
+
 // Teammates: add your routers here, for example
-// router.use('/vendors', vendorRoutes)   // Mohammed (public) / Khaled (vendor management)
+// router.use('/vendor', vendorRoutes)     // Khaled
 // router.use('/admin', adminRoutes)      // Ibrahim
 
 export default router
