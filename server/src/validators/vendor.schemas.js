@@ -76,3 +76,33 @@ export const updateProfileSchema = z
 export const statusSchema = z.object({
   isOpen: z.boolean({ error: 'Send isOpen as true (open) or false (closed).' }),
 })
+
+/** Body with at least one field set (for PATCH). */
+const notEmpty = (body) => Object.values(body).some((v) => v !== undefined)
+
+// ── S14 offerings (VEN04) ───────────────────────────────────────────────────────
+
+/** A price in SAR, rounded to halalas. null = "price on request" (laundry and stores only; checked in the service). */
+const price = z
+  .number({ error: 'Enter a price of 0 or more.' })
+  .min(0, { error: 'Enter a price of 0 or more.' })
+  .max(100000, { error: 'The price is too high.' })
+  .transform((n) => Math.round(n * 100) / 100)
+  .nullable()
+
+const offeringFields = {
+  name: required('Offering name is required.', 80, 'name'),
+  description: required('Description is required.', 300, 'description'),
+  price,
+  available: z.boolean({ error: 'Available must be true or false.' }),
+}
+
+/** POST /api/vendor/offerings — price may be left out (null), available defaults to true. */
+export const createOfferingSchema = z.object({
+  ...offeringFields,
+  price: price.optional().default(null),
+  available: offeringFields.available.optional().default(true),
+})
+
+/** PATCH /api/vendor/offerings/:id — any field, at least one. `{ "available": false }` is the S14 toggle. */
+export const updateOfferingSchema = z.object(offeringFields).partial().refine(notEmpty, { error: 'Change at least one field.' })

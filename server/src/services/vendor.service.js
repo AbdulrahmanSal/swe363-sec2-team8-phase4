@@ -5,7 +5,8 @@
  *
  * Every function returns plain JSON or throws an AppError.
  */
-import { Category, Request, logActivity } from '../models/index.js'
+import { Category, Offering, Request, logActivity } from '../models/index.js'
+import { AppError } from '../utils/AppError.js'
 import { listRequests } from './request.service.js'
 import { statusGroup } from '../shared/rules.js'
 
@@ -71,4 +72,63 @@ export async function getDashboard(user, vendor) {
     counts,
     recent,
   }
+}
+
+// ── S14 offerings ───────────────────────────────────────────────────────────────
+
+/** Restaurants and barbers must list a price; laundry and stores may quote offline (null). */
+const PRICE_REQUIRED = ['restaurant', 'barber']
+
+function checkPrice(vendor, price) {
+  if (price == null && PRICE_REQUIRED.includes(vendor.type)) {
+    throw AppError.badRequest('Some fields are missing or not valid.', { price: 'Price is required for this business type.' })
+  }
+}
+
+/** One of my offerings that is not removed; anything else (another vendor's, removed, unknown) is 404. */
+async function findOwnOffering(vendor, id) {
+  const offering = await Offering.findOne({ _id: id, vendorId: vendor._id, removed: false })
+  if (!offering) throw AppError.notFound('This offering could not be found.')
+  return offering
+}
+
+/** GET /api/vendor/offerings — my current menu or service list (removed ones are hidden). */
+export async function listOfferings(vendor) {
+  const offerings = await Offering.find({ vendorId: vendor._id, removed: false }).sort({ createdAt: 1, _id: 1 })
+  return offerings.map((o) => o.toJSON())
+}
+
+/** POST /api/vendor/offerings */
+export async function createOffering(user, vendor, body) {
+  checkPrice(vendor, body.price)
+  const offering = await Offering.create({ ...body, vendorId: vendor._id, removed: false })
+  await logActivity(`Offering saved: ${offering.name}`, user.name)
+  return offering.toJSON()
+}
+
+/** PATCH /api/vendor/offerings/:id — edit, or switch available on/off. */
+export async function updateOffering(user, vendor, id, changes) {
+  const offering = await findOwnOffering(vendor, id)
+  if ('price' in changes && changes.price !== undefined) checkPrice(vendor, changes.price)
+
+  const onlyAvailability = Object.keys(changes).every((k) => k === 'available' || changes[k] === undefined)
+  for (const [field, value] of Object.entries(changes)) {
+    if (value !== undefined) offering[field] = value
+  }
+  await offering.save()
+  await logActivity(onlyAvailability ? `Availability updated for ${offering.name}` : `Offering saved: ${offering.name}`, user.name)
+  return offering.toJSON()
+}
+
+/**
+ * DELETE /api/vendor/offerings/:id — soft remove: the record stays (removed: true) so past orders
+ * and bookings still show the name and price they copied, but it leaves the menu and cannot be ordered.
+ */
+export async function removeOffering(user, vendor, id) {
+  const offering = await findOwnOffering(vendor, id)
+  offering.removed = true
+  offering.available = false
+  await offering.save()
+  await logActivity(`Offering removed: ${offering.name}`, user.name)
+  return offering.toJSON()
 }

@@ -16,3 +16,19 @@ export async function setStatus(req, res) {
 export async function dashboard(req, res) {
   res.json(await service.getDashboard(req.user, req.vendor))
 }
+
+export async function listOfferings(req, res) {
+  res.json({ offerings: await service.listOfferings(req.vendor) })
+}
+
+export async function createOffering(req, res) {
+  res.status(201).json({ offering: await service.createOffering(req.user, req.vendor, req.valid.body) })
+}
+
+export async function updateOffering(req, res) {
+  res.json({ offering: await service.updateOffering(req.user, req.vendor, req.valid.params.id, req.valid.body) })
+}
+
+export async function removeOffering(req, res) {
+  res.json({ offering: await service.removeOffering(req.user, req.vendor, req.valid.params.id) })
+}
