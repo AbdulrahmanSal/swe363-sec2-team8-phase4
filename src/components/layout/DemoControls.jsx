@@ -38,7 +38,7 @@ export default function DemoControls() {
           {DEMO_ACCOUNTS.map(({ email, label }) => <option key={email} value={email}>{label}</option>)}
         </select>
       </label>
-      {busy ? <small role="status">Signing in…</small> : <small>Demo reset runs on the server with <code>npm run seed</code>.</small>}
+      {busy ? <small role="status">Signing in…</small> : <small>Reset demo from <code>server/</code> with <code>npm run seed</code>.</small>}
       {error && <small role="alert">{error}</small>}
     </span>
   )
