@@ -304,6 +304,22 @@ server/
 | GET | `/events/mine` | Visitor | My event submissions with status and reason |
 | PATCH | `/events/:id` | Club representative | Edit my event while it is pending |
 | DELETE | `/events/:id` | Visitor | Withdraw my event while it is pending |
+| GET | `/vendor/profile` | Vendor | My business with its category name |
+| PATCH | `/vendor/profile` | Vendor | Edit my business details and weekly hours |
+| PATCH | `/vendor/status` | Vendor | Open or close my business for new requests |
+| GET | `/vendor/dashboard` | Vendor | Request counts by group and the 5 newest requests |
+| GET | `/vendor/offerings` | Vendor | My offerings (menu items or services) |
+| POST | `/vendor/offerings` | Vendor | Add an offering |
+| PATCH | `/vendor/offerings/:id` | Vendor | Edit an offering or switch its availability |
+| DELETE | `/vendor/offerings/:id` | Vendor | Remove an offering (soft remove) |
+| GET | `/vendor/offers` | Vendor | My offers with their state |
+| POST | `/vendor/offers` | Vendor | Create an offer |
+| PATCH | `/vendor/offers/:id` | Vendor | Edit an offer (not once removed) |
+| DELETE | `/vendor/offers/:id` | Vendor | Remove my offer |
+| GET | `/admin/categories` | Admin | Categories with vendor counts |
+| POST | `/admin/categories` | Admin | Add a category (unique name, ignoring case) |
+| PATCH | `/admin/categories/:id` | Admin | Rename a category |
+| DELETE | `/admin/categories/:id` | Admin | Delete a category no vendor uses |
 
 #### `POST /api/auth/register`
 
@@ -545,6 +561,133 @@ curl -X DELETE http://localhost:5000/api/events/<event id> -H "Authorization: Be
 ```
 
 `422` once the event has been approved or rejected (also if the administrator reviews it at the same moment); `404` for someone else's event; `400` for an empty edit or a malformed id.
+
+#### Vendor workspace: `/api/vendor/*` (vendor)
+
+Everything a vendor representative does in their workspace (S12–S16). Only vendor accounts whose business is `active` get in (`403` otherwise), and every route works on **the signed-in vendor's own business**: an offering or offer of another business returns `404`, so a vendor can never read or change someone else's records. The business's requests are listed by `GET /api/requests` (S15) and changed by `PATCH /api/requests/:id/status`. Important changes are written to the activity log (`Business profile updated: Campus Bites`, `Offering removed: Veggie wrap`, ...).
+
+**`GET /api/vendor/profile`** → `200 { "vendor": { ...business, "categoryName": "Restaurants" } }`
+
+**`PATCH /api/vendor/profile`** — any of `name`, `description`, `location`, `email`, `phone` (empty, or `05` followed by 8 digits; spaces are removed) and `weeklyHours` (exactly 7 days, Sunday first, `HH:MM`, closing after opening unless `closed`). `categoryId` and `accountStatus` are refused with `400`: only an administrator changes them.
+
+```bash
+curl -X PATCH http://localhost:5000/api/vendor/profile -H "Authorization: Bearer <vendor token>" \
+  -H "Content-Type: application/json" -d '{"location":"Ground floor, Shop 14","phone":"050 000 0099"}'
+```
+
+`200 OK`
+
+```json
+{
+  "vendor": {
+    "id": "6752a1f0c2a4b9e1d0a1b201", "name": "Campus Bites", "type": "restaurant",
+    "categoryId": "6752a1f0c2a4b9e1d0a1b101", "categoryName": "Restaurants",
+    "description": "Sandwiches, snacks, and drinks prepared for pickup.", "location": "Ground floor, Shop 14",
+    "email": "bites@demo.test", "phone": "0500000099", "isOpen": true, "accountStatus": "active",
+    "weeklyHours": [{ "day": "Sunday", "open": "10:00", "close": "22:00", "closed": false }, "... 6 more days"]
+  }
+}
+```
+
+Errors: `400` with the S13 messages in `fields` (`name`: "Business name is required.", `email`: "Enter a valid contact email.", `phone`: "Enter a valid phone number, for example 0500000012."). Hours problems use the key `hours-<index>` that the form shows beside that day, e.g. `"hours-1": "Monday: closing time must be after opening time."`.
+
+**`PATCH /api/vendor/status`** — the open/closed switch. Closing pauses **new** orders, bookings and pickups (they get `422` "... is closed right now, so new requests are paused."); requests already placed keep moving.
+
+```bash
+curl -X PATCH http://localhost:5000/api/vendor/status -H "Authorization: Bearer <vendor token>" \
+  -H "Content-Type: application/json" -d '{"isOpen":false}'
+# → 200 { "vendor": { ..., "isOpen": false } }
+```
+
+**`GET /api/vendor/dashboard`** — request counters for my business, grouped with `statusGroup()` like the Phase 4 dashboard, and the 5 newest requests (same shape as `GET /api/requests`).
+
+```json
+{
+  "vendor": { "id": "6752a1f0c2a4b9e1d0a1b201", "name": "Campus Bites", "type": "restaurant", "isOpen": true },
+  "counts": { "pending": 1, "active": 1, "completed": 0, "closed": 0 },
+  "recent": [{ "id": "...", "code": "ORD-1002", "status": "Ready for pickup", "total": 12, "visitor": { "id": "...", "name": "Sara Al Ali" }, "actions": [...] }, "... up to 5"]
+}
+```
+
+**Offerings (S14):** `GET /api/vendor/offerings` (removed ones hidden), `POST /api/vendor/offerings`, `PATCH /api/vendor/offerings/:id` (any field; `{ "available": false }` is the availability switch), `DELETE /api/vendor/offerings/:id`. The price is required (`>= 0`, rounded to halalas) for restaurants and barbers and may be `null` ("price on request") for laundry and stores. DELETE is a **soft remove**: the record stays with `removed: true`, so past orders and bookings keep the name and price they copied.
+
+```bash
+curl -X POST http://localhost:5000/api/vendor/offerings -H "Authorization: Bearer <vendor token>" \
+  -H "Content-Type: application/json" -d '{"name":"Mint tea","description":"Hot tea with fresh mint.","price":5}'
+```
+
+`201 Created`
+
+```json
+{
+  "offering": {
+    "id": "6752a1f0c2a4b9e1d0a1b3c4", "vendorId": "6752a1f0c2a4b9e1d0a1b201", "name": "Mint tea",
+    "description": "Hot tea with fresh mint.", "price": 5, "available": true, "removed": false,
+    "createdAt": "2026-12-05T16:00:00.000Z", "updatedAt": "2026-12-05T16:00:00.000Z"
+  }
+}
+```
+
+Errors: `400` (`name`: "Offering name is required.", `price`: "Price is required for this business type." / "Enter a price of 0 or more."), `404` for another business's or an already removed offering. `DELETE` answers `200 { "offering": { ..., "removed": true, "available": false } }`.
+
+**Offers (S16):** `GET /api/vendor/offers`, `POST /api/vendor/offers`, `PATCH /api/vendor/offers/:id`, `DELETE /api/vendor/offers/:id`. Every offer comes with a computed `state`: `scheduled` (not started), `active`, `expired` or `removed` (with the administrator's `removedReason`, or "Removed by vendor."). The end must be after the start and in the future. A removed offer can no longer be edited (`422`).
+
+```bash
+curl -X POST http://localhost:5000/api/vendor/offers -H "Authorization: Bearer <vendor token>" \
+  -H "Content-Type: application/json" \
+  -d '{"title":"Weekend combo","description":"Sandwich and juice for one price.","startAt":"2026-12-06T07:00:00.000Z","endAt":"2026-12-12T19:00:00.000Z"}'
+```
+
+`201 Created`
+
+```json
+{
+  "offer": {
+    "id": "6752a1f0c2a4b9e1d0a1b3d5", "vendorId": "6752a1f0c2a4b9e1d0a1b201", "title": "Weekend combo",
+    "description": "Sandwich and juice for one price.", "startAt": "2026-12-06T07:00:00.000Z", "endAt": "2026-12-12T19:00:00.000Z",
+    "removed": false, "removedReason": "", "state": "scheduled",
+    "createdAt": "2026-12-05T16:00:00.000Z", "updatedAt": "2026-12-05T16:00:00.000Z"
+  }
+}
+```
+
+Errors: `400` (`title`: "Offer title is required.", `endAt`: "End time must be after the start time." / "The end time must be in the future."), `404` for another business's offer, `422` "An administrator removed this offer, so it can no longer be edited. Reason: ..." when editing a removed offer.
+
+#### Directory categories: `/api/admin/categories` (administrator)
+
+The S19 directory settings. Category names are unique **ignoring case** ("Stores" and "stores" are the same); vendors point at the category id, so a rename shows everywhere at once.
+
+| Request | Response |
+|---|---|
+| `GET /api/admin/categories` | `200 { "categories": [{ "id": "...", "name": "Barbershops", "vendorCount": 1 }, ...] }` sorted by name |
+| `POST /api/admin/categories` `{ "name": "Books" }` | `201 { "category": { "id": "...", "name": "Books", "vendorCount": 0 } }` |
+| `PATCH /api/admin/categories/:id` `{ "name": "Shops" }` | `200 { "category": { "id": "...", "name": "Shops", "vendorCount": 1 } }` |
+| `DELETE /api/admin/categories/:id` | `204 No Content` |
+
+```bash
+curl -X POST http://localhost:5000/api/admin/categories -H "Authorization: Bearer <admin token>" \
+  -H "Content-Type: application/json" -d '{"name":"restaurants"}'
+```
+
+`409 Conflict`
+
+```json
+{ "error": { "code": "CONFLICT", "message": "A category with this name already exists.", "fields": { "name": "A category with this name already exists." } } }
+```
+
+Deleting a category that any vendor uses (whatever its account status) answers `422`: "Restaurants cannot be removed while 4 vendors use it. Move those vendors to another category first." Other errors: `400` (`name`: "Category name is required."), `404` for an unknown id.
+
+### Testing with Postman
+
+The shared collection is in [`docs/postman/`](./docs/postman): `KFUPM-Mall-Hub.postman_collection.json` and `KFUPM-Mall-Hub.postman_environment.json`. They hold no secrets: `token` is empty and is filled in when you log in.
+
+1. Start the API (`npm run dev` in `server/`) with demo data (`npm run seed`).
+2. In Postman choose **Import** and drop in both files.
+3. Pick the **KFUPM Mall Hub (local)** environment in the top-right corner. Change `baseUrl` there to test the deployed API.
+4. Send **Auth → Login as vendor** (or **Login as admin**). Its test script saves the token into `{{token}}`, and every other request sends it as `Authorization: Bearer {{token}}`.
+5. Send requests one by one, or right-click the collection → **Run collection** to run everything in order: each folder starts with its own login, and requests that create a record save its id (`{{offeringId}}`, `{{offerId}}`, `{{categoryId}}`) for the next ones. Every request has a test that checks the status code.
+
+The runner changes data (it adds, edits and removes records), so run `npm run seed` afterwards to get the demo data back. **Teammates:** add your own folder (Public, Admin, ...) to this collection rather than creating a new one, and never save a real token or the database URI in it.
 
 ### Adding a new API area (for teammates)
 
