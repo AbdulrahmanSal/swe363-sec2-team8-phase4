@@ -5,7 +5,14 @@
  * in services/event.service.js, because an edit only sends the fields that change.
  */
 import { z } from 'zod'
-import { text, isoDateTime } from './common.js'
+import { text } from './common.js'
+
+/** ISO date-time; a missing value gets the Phase 4 "Choose the ..." message. */
+const dateTime = (label) =>
+  z.iso.datetime({
+    offset: true,
+    error: (issue) => (issue.input === undefined ? `Choose the ${label}.` : `Choose a valid ${label}.`),
+  })
 
 const fields = {
   title: text('the event title', 100),
@@ -15,8 +22,8 @@ const fields = {
     .min(1, { error: 'Describe the event.' })
     .max(1000, { error: 'Keep the description under 1000 characters.' }),
   location: text('where in the mall the event takes place', 120),
-  startAt: isoDateTime('start date and time'),
-  endAt: isoDateTime('end date and time'),
+  startAt: dateTime('start date and time'),
+  endAt: dateTime('end date and time'),
 }
 
 /** POST /api/events — every field required. `club` is never accepted: it comes from the account. */
