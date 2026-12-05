@@ -30,6 +30,19 @@ function mockApi(url, request) {
     const offers = data.offers.filter((record) => record.vendorId === id && isActiveOffer(record))
     return Promise.resolve(Response.json({ vendor, offerings, offers }))
   }
+  // Khaled's vendor screens (S14) call /api/vendor; served from the same saved demo data.
+  if (pathname.startsWith('/api/vendor/offerings')) {
+    const vendorId = data.users.find((account) => account.id === request.headers.Authorization?.split(' ')[1])?.vendorId
+    const offeringId = pathname.split('/')[4]
+    if (!offeringId) {
+      const offerings = data.offerings.filter((record) => record.vendorId === vendorId && !record.removed)
+      return Promise.resolve(Response.json({ offerings }))
+    }
+    const changes = JSON.parse(request.body ?? '{}')
+    data.offerings = data.offerings.map((record) => (record.id === offeringId && record.vendorId === vendorId ? { ...record, ...changes } : record))
+    localStorage.setItem('mallhub-demo', JSON.stringify(data))
+    return Promise.resolve(Response.json({ offering: data.offerings.find((record) => record.id === offeringId) }))
+  }
   if (pathname === '/api/feed') {
     const kind = searchParams.get('kind')
     const items = getFeedItems(data)
