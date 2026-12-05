@@ -106,3 +106,22 @@ export const createOfferingSchema = z.object({
 
 /** PATCH /api/vendor/offerings/:id — any field, at least one. `{ "available": false }` is the S14 toggle. */
 export const updateOfferingSchema = z.object(offeringFields).partial().refine(notEmpty, { error: 'Change at least one field.' })
+
+// ── S16 offers (VEN06) ──────────────────────────────────────────────────────────
+// The rules that need "now" or both dates (end after start, end in the future) are checked in
+// services/vendor.service.js, because an edit may send only one of the dates.
+
+const dateTime = (message) => z.iso.datetime({ offset: true, error: message })
+
+const offerFields = {
+  title: required('Offer title is required.', 100, 'title'),
+  description: required('Description is required.', 500, 'description'),
+  startAt: dateTime('Choose a start date and time.'),
+  endAt: dateTime('Choose an end date and time.'),
+}
+
+/** POST /api/vendor/offers — every field required. */
+export const createOfferSchema = z.object(offerFields)
+
+/** PATCH /api/vendor/offers/:id — any field, at least one. */
+export const updateOfferSchema = z.object(offerFields).partial().refine(notEmpty, { error: 'Change at least one field.' })

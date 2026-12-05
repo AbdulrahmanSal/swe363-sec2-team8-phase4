@@ -13,6 +13,8 @@ import {
   statusSchema,
   createOfferingSchema,
   updateOfferingSchema,
+  createOfferSchema,
+  updateOfferSchema,
 } from '../validators/vendor.schemas.js'
 import { idParams } from '../validators/common.js'
 
@@ -28,5 +30,10 @@ router.get('/offerings', vendor.listOfferings)
 router.post('/offerings', validate({ body: createOfferingSchema }), vendor.createOffering)
 router.patch('/offerings/:id', validate({ params: idParams, body: updateOfferingSchema }), vendor.updateOffering)
 router.delete('/offerings/:id', validate({ params: idParams }), vendor.removeOffering)
+
+router.get('/offers', vendor.listOffers)
+router.post('/offers', validate({ body: createOfferSchema }), vendor.createOffer)
+router.patch('/offers/:id', validate({ params: idParams, body: updateOfferSchema }), vendor.updateOffer)
+router.delete('/offers/:id', validate({ params: idParams }), vendor.removeOffer)
 
 export default router

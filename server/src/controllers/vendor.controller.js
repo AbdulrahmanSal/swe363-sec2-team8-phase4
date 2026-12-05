@@ -32,3 +32,19 @@ export async function updateOffering(req, res) {
 export async function removeOffering(req, res) {
   res.json({ offering: await service.removeOffering(req.user, req.vendor, req.valid.params.id) })
 }
+
+export async function listOffers(req, res) {
+  res.json({ offers: await service.listOffers(req.vendor) })
+}
+
+export async function createOffer(req, res) {
+  res.status(201).json({ offer: await service.createOffer(req.user, req.vendor, req.valid.body) })
+}
+
+export async function updateOffer(req, res) {
+  res.json({ offer: await service.updateOffer(req.user, req.vendor, req.valid.params.id, req.valid.body) })
+}
+
+export async function removeOffer(req, res) {
+  res.json({ offer: await service.removeOffer(req.user, req.vendor, req.valid.params.id) })
+}
