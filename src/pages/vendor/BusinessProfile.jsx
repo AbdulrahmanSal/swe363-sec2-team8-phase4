@@ -1,67 +1,89 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
+import { getProfile, setOpen, updateProfile } from '../../api/vendor.js'
 import { useAuth } from '../../context/AuthContext.jsx'
-import { useData } from '../../context/DataContext.jsx'
+import useApi from '../../hooks/useApi.js'
 import useToastMessage from './useToastMessage.js'
-import { AccessRestricted, ErrorSummary, FormField, PageHeader, Toast } from './VendorUi.jsx'
-import { validateBusinessProfile } from './vendorUtils.js'
+import { AccessRestricted, ErrorSummary, FormField, LoadError, LoadingState, PageHeader, Toast } from './VendorUi.jsx'
+import { toFormErrors, validateBusinessProfile } from './vendorUtils.js'
 import './vendor.css'
 
 const ACCOUNT_STATUS = { pending: 'Pending approval', active: 'Active', suspended: 'Suspended', archived: 'Archived' }
 
-/** S13 · Business profile editor (VEN02, VEN03) */
+/** S13 · Business profile editor (VEN02, VEN03). Loads and saves the business through /api/vendor. */
 export default function BusinessProfile() {
   const { role, ownVendor } = useAuth()
 
   if (role !== 'vendor' || !ownVendor) {
     return <AccessRestricted message="Sign in with a vendor representative account to edit a business profile." />
   }
-
-  // Keyed by vendor, so switching demo accounts loads the other business into the form.
-  return <BusinessForm key={ownVendor.id} vendor={ownVendor} />
+  // Keyed by vendor, so switching demo accounts loads the other business.
+  return <ProfileLoader key={ownVendor.id} />
 }
 
-function BusinessForm({ vendor }) {
-  const { user } = useAuth()
-  const { data, update, logActivity } = useData()
+function ProfileLoader() {
+  const { data, error, loading, reload } = useApi(getProfile)
+  if (data) return <BusinessForm key={data.vendor.id} vendor={data.vendor} />
+  return (
+    <section>
+      <PageHeader id="S13" screenName="Business profile editor" eyebrow="Business workspace" title="Business profile" />
+      {loading ? (
+        <LoadingState message="Loading your business profile…" />
+      ) : (
+        <LoadError title="Could not load your business profile" error={error} retry={reload} />
+      )}
+    </section>
+  )
+}
+
+function BusinessForm({ vendor: loaded }) {
+  // The last saved copy from the server (read-only fields such as category and account status come from it).
+  const [vendor, setVendor] = useState(loaded)
   const [form, setForm] = useState(() => ({
-    name: vendor.name,
-    description: vendor.description,
-    location: vendor.location,
-    email: vendor.email,
-    phone: vendor.phone,
-    isOpen: vendor.isOpen,
-    weeklyHours: vendor.weeklyHours.map((h) => ({ ...h })),
+    name: loaded.name,
+    description: loaded.description,
+    location: loaded.location,
+    email: loaded.email,
+    phone: loaded.phone,
+    isOpen: loaded.isOpen,
+    weeklyHours: loaded.weeklyHours.map((h) => ({ ...h })),
   }))
   const [errors, setErrors] = useState({})
   const [saving, setSaving] = useState(false)
   const [toast, showToast] = useToastMessage()
 
-  const category = data.categories.find((c) => c.id === vendor.categoryId)?.name ?? 'Uncategorised'
+  const category = vendor.categoryName || 'Uncategorised'
 
   const set = (field) => (e) => setForm((f) => ({ ...f, [field]: e.target.value }))
   const setHours = (index, changes) =>
     setForm((f) => ({ ...f, weeklyHours: f.weeklyHours.map((h, i) => (i === index ? { ...h, ...changes } : h)) }))
 
-  function save(e) {
+  async function save(e) {
     e.preventDefault()
+    // Checked here first for quick feedback; the server checks the same rules and its messages are shown too.
     const found = validateBusinessProfile(form)
     setErrors(found)
     if (Object.keys(found).length) return
 
     setSaving(true)
-    update('vendors', vendor.id, {
-      name: form.name.trim(),
-      description: form.description.trim(),
-      location: form.location.trim(),
-      email: form.email.trim(),
-      phone: form.phone.replace(/\s/g, ''),
-      isOpen: form.isOpen,
-      weeklyHours: form.weeklyHours,
-    })
-    logActivity(`Business profile updated: ${form.name.trim()}`, user.name)
-    setSaving(false)
-    showToast('Business profile saved.')
+    try {
+      let { vendor: saved } = await updateProfile({
+        name: form.name.trim(),
+        description: form.description.trim(),
+        location: form.location.trim(),
+        email: form.email.trim(),
+        phone: form.phone.replace(/\s/g, ''),
+        weeklyHours: form.weeklyHours.map(({ day, open, close, closed }) => ({ day, open, close, closed })),
+      })
+      // Open/closed has its own endpoint, because it changes whether new requests are accepted.
+      if (form.isOpen !== saved.isOpen) saved = (await setOpen(form.isOpen)).vendor
+      setVendor(saved)
+      showToast('Business profile saved.')
+    } catch (error) {
+      setErrors(toFormErrors(error))
+    } finally {
+      setSaving(false)
+    }
   }
 
   return (
