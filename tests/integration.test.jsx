@@ -1,20 +1,56 @@
 import { render, screen, within, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { BrowserRouter } from 'react-router-dom'
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import App from '../src/App.jsx'
 import { DataProvider } from '../src/context/DataContext.jsx'
 import { AuthProvider } from '../src/context/AuthContext.jsx'
 import { ToastProvider } from '../src/components/common/Toast.jsx'
+import { createSeedData } from '../src/data/mockData.js'
+import { getFeedItems, isActiveOffer } from '../src/utils/publicContent.js'
 
 const saved = () => JSON.parse(localStorage.getItem('mallhub-demo'))
+// Emulate the new HTTP boundary while the teammate-owned screens still use the Phase 4 store.
+function mockApi(url, request) {
+  const { pathname, searchParams } = new URL(url)
+  const data = saved() ?? createSeedData()
+  if (pathname === '/api/auth/me') {
+    const id = request.headers.Authorization?.split(' ')[1]
+    const record = data.users.find((account) => account.id === id)
+    if (!record) return Promise.resolve(Response.json({ error: { message: 'Log in to continue.' } }, { status: 401 }))
+    const user = { ...record }
+    delete user.password
+    user.vendor = data.vendors.find((vendor) => vendor.id === user.vendorId)
+    return Promise.resolve(Response.json({ user }))
+  }
+  if (pathname.startsWith('/api/vendors/')) {
+    const id = pathname.split('/').at(-1)
+    const vendor = data.vendors.find((record) => record.id === id)
+    const offerings = data.offerings.filter((record) => record.vendorId === id && !record.removed)
+    const offers = data.offers.filter((record) => record.vendorId === id && isActiveOffer(record))
+    return Promise.resolve(Response.json({ vendor, offerings, offers }))
+  }
+  if (pathname === '/api/feed') {
+    const kind = searchParams.get('kind')
+    const items = getFeedItems(data)
+      .map((item) => ({
+        ...item,
+        kind: item.kind === 'Club events' ? 'events' : item.kind.toLowerCase(),
+      }))
+      .filter((item) => kind === 'all' || item.kind === kind)
+    return Promise.resolve(Response.json({ items }))
+  }
+  throw new Error(`Unexpected API call: ${pathname}`)
+}
+
 function open(path, userId) {
-  if (userId) localStorage.setItem('mallhub-session', userId)
-  else localStorage.removeItem('mallhub-session')
+  vi.spyOn(globalThis, 'fetch').mockImplementation(mockApi)
+  if (userId) localStorage.setItem('mallhub-token', userId)
+  else localStorage.removeItem('mallhub-token')
   window.history.replaceState({}, '', path)
   return render(<BrowserRouter><DataProvider><AuthProvider><ToastProvider><App /></ToastProvider></AuthProvider></DataProvider></BrowserRouter>)
 }
-const click = (user, name, scope = screen) => user.click(scope.getByRole('button', { name, exact: true }))
+const click = async (user, name, scope = screen) => user.click(await scope.findByRole('button', { name, exact: true }))
 
 // These use the actual App, DataContext, AuthContext and admin adapter together.
 // The earlier admin tests exercise a separate harness; this suite checks the merged application.
@@ -40,14 +76,14 @@ describe('combined app workflows', () => {
     expect(saved().requests.find(item => item.id === order.id).history).toHaveLength(4)
     app.unmount()
     open(`/requests/${order.id}`, 'u1')
-    expect(screen.getByText('This request is closed and can no longer change.')).toBeTruthy()
+    expect(await screen.findByText('This request is closed and can no longer change.')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Cancel request' })).toBeNull()
   })
 
   it('keeps vendor offering changes visible publicly without rewriting old orders', async () => {
     const user = userEvent.setup()
     const app = open('/vendor/offerings', 'user-v1')
-    await user.click(screen.getByRole('button', { name: 'Edit Chicken sandwich' }))
+    await click(user, 'Edit Chicken sandwich')
     const dialog = within(screen.getByRole('dialog'))
     await user.clear(dialog.getByLabelText('Listed price in SAR', { exact: false }))
     await user.type(dialog.getByLabelText('Listed price in SAR', { exact: false }), '19')
@@ -56,7 +92,7 @@ describe('combined app workflows', () => {
     expect(saved().requests.find(item => item.id === 'ORD-1001').items[0].price).toBe(15)
     app.unmount()
     open('/vendors/v1', null)
-    expect(screen.getByText('SAR 19.00')).toBeTruthy()
+    expect(await screen.findByText('SAR 19.00')).toBeTruthy()
   })
 
   it('publishes a club submission through the real admin adapter into the public feed', async () => {
@@ -72,22 +108,22 @@ describe('combined app workflows', () => {
     const event = saved().events.find(item => item.title === 'Resubmission meetup')
     app.unmount()
     app = open('/admin/events', 'a1')
-    const row = screen.getByText('Resubmission meetup').closest('tr')
+    const row = (await screen.findByText('Resubmission meetup')).closest('tr')
     await click(user, 'Review / Edit', within(row))
     await click(user, 'Approve event', within(screen.getByRole('dialog')))
     await waitFor(() => expect(saved().events.find(item => item.id === event.id).status).toBe('approved'))
     app.unmount()
     open('/', null)
-    expect(screen.getByRole('heading', { name: 'Resubmission meetup' })).toBeTruthy()
+    expect(await screen.findByRole('heading', { name: 'Resubmission meetup' })).toBeTruthy()
   })
 
-  it('rejects access to another visitor request and prevents vendor access to admin pages', () => {
+  it('rejects access to another visitor request and prevents vendor access to admin pages', async () => {
     const app = open('/requests/ORD-1002', 'u1')
-    expect(screen.getByRole('heading', { name: 'Request not found' })).toBeTruthy()
+    expect(await screen.findByRole('heading', { name: 'Request not found' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Cancel request' })).toBeNull()
     app.unmount()
     open('/admin/vendors', 'user-v1')
-    expect(screen.getByRole('heading', { name: 'Access restricted' })).toBeTruthy()
+    expect(await screen.findByRole('heading', { name: 'Access restricted' })).toBeTruthy()
   })
 
   it('requires a future confirmed laundry pickup time and saves it for the visitor', async () => {
@@ -109,6 +145,7 @@ describe('combined app workflows', () => {
     expect(saved().requests.find(item => item.id === 'LAU-1005').confirmedAt).toBeTruthy()
     app.unmount()
     open('/requests/LAU-1005', 'u2')
+    await screen.findByRole('heading', { name: /LAU-1005/ })
     expect(screen.queryByText('Awaiting vendor confirmation')).toBeNull()
   })
 })
