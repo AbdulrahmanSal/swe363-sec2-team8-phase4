@@ -7,12 +7,18 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
 import { AdminModuleProvider } from "../src/features/admin/AdminBridge";
 import { adminRoutes } from "../src/features/admin/AdminRoutes";
 import { seed } from "../src/demo/seed";
 import { future } from "../src/features/admin/rules";
 import { DemoProvider, useDemo } from "../src/demo/DemoContext";
+import { MemoryRouter } from 'react-router-dom';
+import AdminWorkspace from '../src/features/admin/AdminWorkspace.jsx';
+import { useAuth } from '../src/context/AuthContext.jsx';
+import * as adminApi from '../src/api/admin.js';
+vi.mock('../src/context/AuthContext.jsx', () => ({ useAuth: vi.fn() }));
+vi.mock('../src/api/admin.js', () => Object.fromEntries(['getDashboard', 'getActivity', 'getVendors', 'createVendor', 'updateVendor', 'changeVendorStatus', 'getAnnouncements', 'createAnnouncement', 'updateAnnouncement', 'removeAnnouncement', 'getMatches', 'createMatch', 'updateMatch', 'removeMatch', 'getVisitors', 'grantClub', 'revokeClub', 'getEvents', 'updateEvent', 'reviewEvent', 'getOffers', 'removeOffer'].map(name => [name, vi.fn()])));
 function Harness({
   Page,
   initial = seed(),
@@ -22,6 +28,12 @@ function Harness({
   const [data, setData] = useState(initial);
   const actions = {
     add: async (c, item) => {
+      if (c === 'vendors') {
+        const { representative, loginEmail, password: _password, ...business } = item;
+        const id = 'created-vendor';
+        setData(d => ({ ...d, vendors: [...d.vendors, { ...business, id, accountStatus: 'pending', isOpen: false }], users: [...d.users, { id: 'created-rep', name: representative, email: loginEmail, role: 'vendor', vendorId: id, club: '' }] }));
+        return { ok: true };
+      }
       setData((d) => ({ ...d, [c]: [...d[c], item] }));
       return { ok: true };
     },
@@ -35,6 +47,9 @@ function Harness({
     remove: async (c, id) => {
       setData((d) => ({ ...d, [c]: d[c].filter((x) => x.id !== id) }));
       return { ok: true };
+    },
+    reviewEvent: async (id, decision, reason) => {
+      setData(d => ({ ...d, events: d.events.map(e => e.id === id ? { ...e, status: decision === 'approve' ? 'approved' : 'rejected', rejectReason: reason || '' } : e) }));
     },
   };
   return (
@@ -307,5 +322,103 @@ describe("Isolated preview context", () => {
     expect(
       screen.getByText("Unable to sign in with these credentials."),
     ).toBeTruthy();
+  });
+});
+
+describe('Phase 5 admin workspace through the API adapter', () => {
+  let db;
+  beforeEach(() => {
+    vi.clearAllMocks();
+    db = seed();
+    useAuth.mockReturnValue({ user: { id: 'a1', name: 'Admin', role: 'admin' } });
+    adminApi.getDashboard.mockImplementation(async () => ({ vendorCounts: { active: 5, pending: 1, suspended: 1, archived: 0 }, pendingEvents: 1, requests: { total: 123, byType: { restaurant: 100, barber: 20, laundry: 3 }, byTypeAndStatus: { restaurant: { Pending: 100 } } }, activity: db.activity }));
+    adminApi.getVendors.mockImplementation(async () => ({ vendors: db.vendors.map(v => ({ ...v, representative: db.users.find(u => u.vendorId === v.id) })), categories: db.categories }));
+    adminApi.getVisitors.mockImplementation(async () => ({ visitors: db.users.filter(u => u.role === 'visitor') }));
+    for (const [method, collection] of [['getAnnouncements', 'announcements'], ['getMatches', 'matches'], ['getEvents', 'events'], ['getOffers', 'offers']]) adminApi[method].mockImplementation(async () => ({ [collection]: [...db[collection]] }));
+  });
+  const mount = id => render(<MemoryRouter><AdminWorkspace>{createElement(page(id))}</AdminWorkspace></MemoryRouter>);
+  async function fillVendor() {
+    await screen.findByRole('button', { name: 'Create vendor' });
+    fireEvent.click(screen.getByRole('button', { name: 'Create vendor' }));
+    for (const [name, value] of [['Representative name', 'API Rep'], ['Login email', 'api@demo.test'], ['Initial demo password', 'Example123'], ['Business name', 'API Shop'], ['Written location', 'Unit 10'], ['Description', 'A new shop']]) fireEvent.change(screen.getByLabelText(new RegExp(name)), { target: { value } });
+  }
+  it('uses server aggregates rather than counting browser mock requests', async () => {
+    mount('S17');
+    expect(screen.getByText('Loading admin data…')).toBeTruthy();
+    expect(await screen.findByText('123 total')).toBeTruthy();
+    expect(adminApi.getDashboard).toHaveBeenCalledTimes(1);
+    expect(localStorage.getItem('mallhub-demo')).toBeNull();
+  });
+  it('shows a loading error and can retry without silently using mock data', async () => {
+    adminApi.getDashboard.mockRejectedValueOnce(new Error('Backend offline'));
+    mount('S18');
+    expect(await screen.findByText('Backend offline')).toBeTruthy();
+    expect(screen.queryByText('Campus Bites')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('Campus Bites')).toBeTruthy();
+  });
+  it('creates a linked vendor through exactly one endpoint, ignoring double submission', async () => {
+    adminApi.createVendor.mockImplementation(async body => {
+      db.vendors.push({ ...body, id: 'api-new', accountStatus: 'pending', isOpen: false });
+      db.users.push({ id: 'api-rep', vendorId: 'api-new', name: body.representative, email: body.loginEmail, role: 'vendor' });
+      return { vendor: db.vendors.at(-1), representative: db.users.at(-1) };
+    });
+    mount('S18'); await fillVendor();
+    const submit = screen.getByRole('button', { name: 'Create pending account' });
+    fireEvent.click(submit); fireEvent.click(submit);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(adminApi.createVendor).toHaveBeenCalledTimes(1);
+    expect(adminApi.createVendor.mock.calls[0][0]).toMatchObject({ representative: 'API Rep', loginEmail: 'api@demo.test', name: 'API Shop' });
+    expect(adminApi.createVendor.mock.calls[0][0]).not.toHaveProperty('role');
+    expect(localStorage.getItem('mallhub-demo')).toBeNull();
+  });
+  it('keeps form values and displays server field errors next to inputs', async () => {
+    adminApi.createVendor.mockRejectedValueOnce(Object.assign(new Error('Email already registered'), { status: 409, fields: { loginEmail: 'Choose a different login email.' } }));
+    mount('S18'); await fillVendor();
+    fireEvent.click(screen.getByRole('button', { name: 'Create pending account' }));
+    await screen.findByText('Choose a different login email.', { selector: '.mh-field-error' });
+    expect(screen.getByLabelText(/Login email/).getAttribute('aria-invalid')).toBe('true');
+    expect(screen.getByLabelText(/Business name/).value).toBe('API Shop');
+  });
+  it('maps archive to the status endpoint and does not erase requests locally', async () => {
+    adminApi.changeVendorStatus.mockImplementation(async (id, action) => {
+      expect(action).toBe('archive'); db.vendors = db.vendors.map(v => v.id === id ? { ...v, accountStatus: 'archived' } : v); return {};
+    });
+    mount('S18');
+    const row = (await screen.findByText('Campus Bites')).closest('tr');
+    fireEvent.click(within(row).getByRole('button', { name: 'Archive' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Archive', exact: true }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(adminApi.changeVendorStatus).toHaveBeenCalledWith('v1', 'archive');
+    expect(db.requests).toHaveLength(19);
+  });
+  it('sends event edits and a separate review decision, preserving read-only history', async () => {
+    adminApi.updateEvent.mockImplementation(async (id, body) => { db.events = db.events.map(e => e.id === id ? { ...e, ...body } : e); return {}; });
+    adminApi.reviewEvent.mockImplementation(async (id, decision) => { db.events = db.events.map(e => e.id === id ? { ...e, status: decision === 'approve' ? 'approved' : 'rejected' } : e); return {}; });
+    mount('S22');
+    const row = (await screen.findByText('Project showcase')).closest('tr');
+    fireEvent.click(within(row).getByRole('button', { name: 'Review / Edit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Approve event' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(adminApi.updateEvent.mock.calls[0][1]).not.toHaveProperty('status');
+    expect(adminApi.reviewEvent).toHaveBeenCalledWith('e2', 'approve', undefined);
+    expect(screen.queryByRole('button', { name: 'Review / Edit' })).toBeNull();
+  });
+  it('keeps a successful mutation successful if the follow-up reload fails', async () => {
+    adminApi.createVendor.mockImplementation(async () => {
+      adminApi.getDashboard.mockRejectedValueOnce(new Error('Saved, refresh unavailable'));
+      return { vendor: { id: 'new' } };
+    });
+    mount('S18'); await fillVendor();
+    fireEvent.click(screen.getByRole('button', { name: 'Create pending account' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(await screen.findByText('Saved, refresh unavailable')).toBeTruthy();
+    expect(adminApi.createVendor).toHaveBeenCalledTimes(1);
+  });
+  it('does not load admin data for a visitor', async () => {
+    useAuth.mockReturnValue({ user: { id: 'u1', role: 'visitor' } });
+    mount('S18');
+    expect(await screen.findByText('Access restricted')).toBeTruthy();
+    expect(adminApi.getDashboard).not.toHaveBeenCalled();
   });
 });

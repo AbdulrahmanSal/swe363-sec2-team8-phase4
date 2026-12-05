@@ -189,14 +189,23 @@ export function ConfirmDialog({
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
 
-  function submit(e) {
+  // onConfirm may be async (an API call): the dialog stays open while it runs, and if it fails
+  // the server's message is shown here so the user can try again or cancel.
+  async function submit(e) {
     e.preventDefault()
     if (requireReason && !reason.trim()) {
       setError('Enter a reason.')
       return
     }
     setBusy(true)
-    onConfirm(reason.trim())
+    setError('')
+    try {
+      await onConfirm(reason.trim())
+    } catch (err) {
+      setError(err?.message || 'Something went wrong. Try again.')
+      setBusy(false)
+      return
+    }
     setBusy(false)
     onClose()
   }
@@ -205,6 +214,11 @@ export function ConfirmDialog({
     <Modal title={title} onClose={onClose} busy={busy}>
       <form onSubmit={submit} noValidate>
         <p>{message}</p>
+        {error && !requireReason && (
+          <p className="errorbox" role="alert">
+            {error}
+          </p>
+        )}
         {requireReason && (
           <FormField
             as="textarea"
@@ -219,7 +233,7 @@ export function ConfirmDialog({
             Cancel
           </button>
           <button type="submit" className={danger ? 'danger' : 'primary'} disabled={busy}>
-            {confirmLabel}
+            {busy ? 'Working…' : confirmLabel}
           </button>
         </div>
       </form>
@@ -250,6 +264,34 @@ export function Metric({ label, value, note, to }) {
           </Link>
         </div>
       )}
+    </div>
+  )
+}
+
+/** Shown while a screen loads its data from the API. */
+export function LoadingState({ message = 'Loading…' }) {
+  return (
+    <p className="muted" role="status">
+      {message}
+    </p>
+  )
+}
+
+/** Shown when loading from the API failed, with the server's message and a retry button. */
+export function LoadError({ title, error, retry }) {
+  return (
+    <div role="alert">
+      <EmptyState
+        title={title}
+        message={error?.message}
+        action={
+          retry && (
+            <button type="button" onClick={retry}>
+              Try again
+            </button>
+          )
+        }
+      />
     </div>
   )
 }

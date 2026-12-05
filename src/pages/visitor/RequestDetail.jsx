@@ -1,9 +1,11 @@
 import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { useAuth } from '../../context/AuthContext.jsx'
-import { useData } from '../../context/DataContext.jsx'
+import { changeRequestStatus, getRequest } from '../../api/requests.js'
 import { PageHeader, StatusBadge, EmptyState, ConfirmDialog, FormField, useToast } from '../../components/common/index.js'
+import useApi from '../../hooks/useApi.js'
 import useNow from '../../hooks/useNow.js'
+import PublicLoadError from '../public/PublicLoadError.jsx'
+import { isNotFound, toErrors } from './requestHelpers.js'
 import { fmt, money, dt, ms, toLocalInput, fromLocalInput } from '../../utils/format.js'
 import { getActions, isFinal, nextStatus, REQUEST_TYPE_LABELS } from '../../utils/requestStatus.js'
 
@@ -16,24 +18,39 @@ const NOTES = {
 /**
  * S10 · Shared request detail (VIS04–VIS07, VEN05) — design: S10, S10b (barber), S10c (laundry).
  * mode="visitor" from My Requests, mode="vendor" from Customer requests.
- * Which buttons appear is decided only by getActions() in utils/requestStatus.js (NFR11).
+ * Which buttons appear is decided only by getActions() in utils/requestStatus.js (NFR11) — the same
+ * function the server uses to allow or refuse each action through PATCH /api/requests/:id/status.
+ * :requestId is the readable code (ORD-1001); the API only returns the request to its own visitor
+ * or to the vendor of that business, so anything else shows "Request not found" (NFR03).
  */
 export default function RequestDetail({ mode = 'visitor' }) {
   const { requestId } = useParams()
-  const { user } = useAuth()
-  const { data, changeRequestStatus } = useData()
   const toast = useToast()
   const now = useNow()
   const [dialog, setDialog] = useState(null) // the action being confirmed
   const [confirmedAt, setConfirmedAt] = useState('')
+  const { data, loading, error, reload } = useApi((signal) => getRequest(requestId, signal), [requestId])
 
   const listPath = mode === 'vendor' ? '/vendor/requests' : '/requests'
-  const request = data.requests.find((r) => r.id === requestId)
-  // Ownership (NFR03): a visitor sees only their own requests, a vendor only their business's.
-  const allowed =
-    request && (mode === 'vendor' ? request.vendorId === user?.vendorId : request.visitorId === user?.id)
+  const request = data?.request
 
-  if (!allowed) {
+  if (loading && !request) {
+    return (
+      <>
+        <PageHeader id="S10" screenName="Shared request detail" title="Request detail" />
+        <p role="status">Loading request…</p>
+      </>
+    )
+  }
+  if (error && !isNotFound(error)) {
+    return (
+      <>
+        <PageHeader id="S10" screenName="Shared request detail" title="Request detail" />
+        <PublicLoadError title="Could not load this request" error={error} retry={reload} />
+      </>
+    )
+  }
+  if (!request) {
     return (
       <>
         <PageHeader id="S10" screenName="Shared request detail" title="Request unavailable" />
@@ -50,8 +67,7 @@ export default function RequestDetail({ mode = 'visitor' }) {
     )
   }
 
-  const vendor = data.vendors.find((v) => v.id === request.vendorId)
-  const customer = data.users.find((u) => u.id === request.visitorId)
+  const { vendor, visitor: customer } = request
   const actions = getActions(request, mode, now)
   const visitorCannotCancel =
     mode === 'visitor' && !isFinal(request.status) && !actions.some((a) => a.action === 'cancel')
@@ -64,27 +80,31 @@ export default function RequestDetail({ mode = 'visitor' }) {
     setDialog(a)
   }
 
-  const run = (reason) => {
-    const result = changeRequestStatus({
-      user,
-      requestId: request.id,
-      action: dialog.action,
-      reason: reason || (dialog.action === 'cancel' ? 'Cancelled by visitor.' : ''),
-      confirmedAt: dialog.needsTime ? fromLocalInput(confirmedAt) : undefined,
-    })
-    if (!result.ok) return result // keeps the dialog open with the errors
-    toast(`${request.id} is now ${result.request.status}.`)
-    return result
+  const run = async (reason) => {
+    try {
+      const { request: updated } = await changeRequestStatus(request.code, {
+        action: dialog.action,
+        reason: reason || (dialog.action === 'cancel' ? 'Cancelled by visitor.' : ''),
+        confirmedAt: dialog.needsTime ? fromLocalInput(confirmedAt) || undefined : undefined,
+      })
+      toast(`${updated.code} is now ${updated.status}.`)
+      reload()
+      return { ok: true }
+    } catch (err) {
+      // Someone else may have changed it first: show the latest state behind the dialog.
+      if (err.status === 409 || err.status === 422) reload()
+      return { ok: false, errors: toErrors(err) } // keeps the dialog open with the errors
+    }
   }
 
   const dialogText = {
     accept: request.type === 'laundry'
       ? 'Choose the pickup time you can confirm. The visitor sees it under My Requests.'
-      : `Accept ${request.id} and start its service workflow?`,
+      : `Accept ${request.code} and start its service workflow?`,
     reject: 'The visitor will see your reason. A barber slot is released.',
-    advance: `Mark ${request.id} as ${nextStatus(request)}?`,
-    cancel: `${request.id} will be cancelled. This cannot be undone.`,
-    'vendor-cancel': `${request.id} will be cancelled. The visitor will see your reason.`,
+    advance: `Mark ${request.code} as ${nextStatus(request)}?`,
+    cancel: `${request.code} will be cancelled. This cannot be undone.`,
+    'vendor-cancel': `${request.code} will be cancelled. The visitor will see your reason.`,
   }
 
   return (
@@ -92,7 +112,7 @@ export default function RequestDetail({ mode = 'visitor' }) {
       <PageHeader
         id="S10"
         screenName="Shared request detail"
-        title={request.id}
+        title={request.code}
         subtitle={`${REQUEST_TYPE_LABELS[request.type]} · ${vendor?.name ?? 'Unknown business'}`}
         actions={
           <Link to={listPath} className="button small">
@@ -157,7 +177,7 @@ export default function RequestDetail({ mode = 'visitor' }) {
                   </thead>
                   <tbody>
                     {request.items.map((item) => (
-                      <tr key={item.id}>
+                      <tr key={item.offeringId}>
                         <td>{item.name}</td>
                         <td>{item.qty}</td>
                         <td>{money(item.price)}</td>
@@ -182,7 +202,7 @@ export default function RequestDetail({ mode = 'visitor' }) {
             <div className="row sectiongap">
               {actions.map((a) =>
                 a.action === 'reschedule' ? (
-                  <Link key={a.action} to={`/vendors/${request.vendorId}/book?reschedule=${request.id}`} className="button primary">
+                  <Link key={a.action} to={`/vendors/${request.vendorId}/book?reschedule=${request.code}`} className="button primary">
                     {a.label}
                   </Link>
                 ) : (

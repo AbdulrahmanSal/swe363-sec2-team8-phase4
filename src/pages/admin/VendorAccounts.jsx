@@ -18,7 +18,6 @@ import {
   validateVendor,
   norm,
   label,
-  uid,
   hoursDefault,
   transitionAllowed,
 } from "../../features/admin/rules";
@@ -72,37 +71,9 @@ function VendorEditor({ vendor, account, onClose }) {
       weeklyHours: v.weeklyHours,
     };
     if (editing) {
-      await a.update("vendors", vendor.id, data);
-      await a.update("users", account.id, { name: v.representative.trim() });
+      await a.update("vendors", vendor.id, { ...data, representative: v.representative.trim() });
     } else {
-      const vendorId = uid("VEN"),
-        userId = uid("USR");
-      await a.add("users", {
-        id: userId,
-        name: v.representative.trim(),
-        email: v.loginEmail.trim().toLowerCase(),
-        password: v.password,
-        role: "vendor",
-        vendorId,
-        club: "",
-      });
-      try {
-        await a.add("vendors", {
-          id: vendorId,
-          ...data,
-          accountStatus: "pending",
-          isOpen: false,
-        });
-      } catch (error) {
-        try {
-          await a.remove("users", userId);
-        } catch {
-          throw new Error(
-            "Vendor creation failed and the account rollback failed. Ask the data-layer owner to resolve this demo account.",
-          );
-        }
-        throw error;
-      }
+      await a.add("vendors", { ...data, representative: v.representative.trim(), loginEmail: v.loginEmail.trim().toLowerCase(), password: v.password });
     }
     await a.audit(
       `${editing ? "Updated" : "Created pending vendor"}: ${v.name.trim()}`,
@@ -134,7 +105,7 @@ function VendorEditor({ vendor, account, onClose }) {
         noValidate
         onSubmit={(e) => {
           e.preventDefault();
-          run(save, (message) => setErrors({ save: message }));
+          run(save, (message, fields) => setErrors({ save: message, ...fields }));
         }}
       >
         <div className="mh-modalbody">

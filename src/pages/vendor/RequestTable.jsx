@@ -6,11 +6,10 @@ import { REQUEST_TYPE_SHORT, requestDate } from './vendorUtils.js'
 /**
  * Requests table for the vendor dashboard (S12) and Customer requests (S15).
  * Columns: request (number + type), customer, date / time, status, action.
+ * Rows come from the requests API: `code` is the readable number (ORD-1001) and `visitor` the customer.
  * On phones it becomes stacked cards (vd-table in vendor.css).
  */
-export default function RequestTable({ requests, users, caption }) {
-  const customer = (id) => users.find((u) => u.id === id)?.name ?? 'Unknown customer'
-
+export default function RequestTable({ requests, caption }) {
   return (
     <div className="tablewrap vd-table">
       <table>
@@ -25,30 +24,33 @@ export default function RequestTable({ requests, users, caption }) {
           </tr>
         </thead>
         <tbody>
-          {requests.map((r) => (
-            <tr key={r.id}>
-              <td data-label="Request">
-                <span>
-                  <span className="vd-cellmain">{r.id}</span>
-                  <span className="vd-cellsub">{REQUEST_TYPE_SHORT[r.type]}</span>
-                </span>
-              </td>
-              <td data-label="Customer">{customer(r.visitorId)}</td>
-              <td data-label="Date / time">{fmt(requestDate(r))}</td>
-              <td data-label="Status">
-                <span>
-                  <StatusBadge status={r.status} />
-                </span>
-              </td>
-              <td data-label="Action">
-                <span>
-                  <Link className="button small" to={`/vendor/requests/${r.id}`} aria-label={`View details for ${r.id}`}>
-                    View details
-                  </Link>
-                </span>
-              </td>
-            </tr>
-          ))}
+          {requests.map((r) => {
+            const number = r.code ?? r.id
+            return (
+              <tr key={r.id}>
+                <td data-label="Request">
+                  <span>
+                    <span className="vd-cellmain">{number}</span>
+                    <span className="vd-cellsub">{REQUEST_TYPE_SHORT[r.type]}</span>
+                  </span>
+                </td>
+                <td data-label="Customer">{r.visitor?.name ?? 'Unknown customer'}</td>
+                <td data-label="Date / time">{fmt(requestDate(r))}</td>
+                <td data-label="Status">
+                  <span>
+                    <StatusBadge status={r.status} />
+                  </span>
+                </td>
+                <td data-label="Action">
+                  <span>
+                    <Link className="button small" to={`/vendor/requests/${number}`} aria-label={`View details for ${number}`}>
+                      View details
+                    </Link>
+                  </span>
+                </td>
+              </tr>
+            )
+          })}
         </tbody>
       </table>
     </div>

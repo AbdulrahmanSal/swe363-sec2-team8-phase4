@@ -43,7 +43,7 @@ function PermissionEditor({ visitor, onClose }) {
         noValidate
         onSubmit={(e) => {
           e.preventDefault();
-          run(save, (message) => setErrors({ save: message }));
+          run(save, (message, fields) => setErrors({ save: message, ...fields }));
         }}
       >
         <div className="mh-modalbody mh-formstack">

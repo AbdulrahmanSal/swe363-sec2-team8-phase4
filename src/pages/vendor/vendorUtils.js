@@ -124,3 +124,15 @@ export function validateCategory(name, categories, editingId = null) {
   const taken = categories.some((c) => c.id !== editingId && c.name.trim().toLowerCase() === clean.toLowerCase())
   return taken ? { name: 'A category with this name already exists.' } : {}
 }
+
+/**
+ * An API error as form errors: the server's per-field messages (same keys as the Phase 4 forms,
+ * e.g. name, price, hours-1), or its message under `form` so ErrorSummary still shows it.
+ */
+export function toFormErrors(error) {
+  if (error?.fields && Object.keys(error.fields).length) return { ...error.fields }
+  return { form: error?.message || 'Something went wrong. Try again.' }
+}
+
+/** Badge text for the offer state the API computes (S16). */
+export const OFFER_STATE_LABEL = { scheduled: 'Scheduled', active: 'Active', expired: 'Expired', removed: 'Removed' }

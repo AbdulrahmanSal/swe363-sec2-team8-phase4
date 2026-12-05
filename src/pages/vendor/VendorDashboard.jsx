@@ -1,47 +1,64 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
+import { getDashboard, setOpen } from '../../api/vendor.js'
 import { useAuth } from '../../context/AuthContext.jsx'
-import { useData } from '../../context/DataContext.jsx'
+import useApi from '../../hooks/useApi.js'
 import RequestTable from './RequestTable.jsx'
 import useToastMessage from './useToastMessage.js'
-import { AccessRestricted, ConfirmDialog, EmptyState, Metric, PageHeader, StatusBadge, Toast } from './VendorUi.jsx'
-import { countRequests } from './vendorUtils.js'
+import { AccessRestricted, ConfirmDialog, EmptyState, LoadError, LoadingState, Metric, PageHeader, StatusBadge, Toast } from './VendorUi.jsx'
 import './vendor.css'
 
-/** Newest requests first; requests created at the same moment fall back to the higher number. */
-const byNewest = (a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt) || b.id.localeCompare(a.id)
-
-/** S12 · Vendor dashboard (VEN01, VEN03) */
+/** S12 · Vendor dashboard (VEN01, VEN03). Counts, recent requests and the open/closed switch come from the API. */
 export default function VendorDashboard() {
-  const { user, role, ownVendor } = useAuth()
-  const { data, update, logActivity } = useData()
-  const [confirming, setConfirming] = useState(false)
-  const [toast, showToast] = useToastMessage()
+  const { role, ownVendor } = useAuth()
 
   if (role !== 'vendor' || !ownVendor) {
     return <AccessRestricted message="Sign in with a vendor representative account to open the business dashboard." />
   }
+  return <Dashboard key={ownVendor.id} name={ownVendor.name} />
+}
 
-  const requests = data.requests.filter((r) => r.vendorId === ownVendor.id)
-  const counts = countRequests(requests)
-  const recent = [...requests].sort(byNewest).slice(0, 5)
-  const isOpen = ownVendor.isOpen
+function Dashboard({ name }) {
+  const { data, error, loading, reload } = useApi(getDashboard)
+  const [confirming, setConfirming] = useState(false)
+  const [toast, showToast] = useToastMessage()
 
-  function toggleOpen() {
-    update('vendors', ownVendor.id, { isOpen: !isOpen })
-    logActivity(`${ownVendor.name} set ${isOpen ? 'Closed' : 'Open'}`, user.name)
+  const header = (title) => (
+    <PageHeader
+      id="S12"
+      screenName="Vendor dashboard"
+      eyebrow="Business workspace"
+      title={title}
+      subtitle="Your business activity and shortcuts in one workspace."
+    />
+  )
+
+  if (!data) {
+    return (
+      <section>
+        {header(name)}
+        {loading ? (
+          <LoadingState message="Loading your dashboard…" />
+        ) : (
+          <LoadError title="Could not load your dashboard" error={error} retry={reload} />
+        )}
+      </section>
+    )
+  }
+
+  const { vendor, counts, recent } = data
+  const isOpen = vendor.isOpen
+
+  // Throws on failure, so the confirmation dialog stays open and shows the server's message.
+  async function toggleOpen() {
+    await setOpen(!isOpen)
+    reload()
     showToast(isOpen ? 'Business set to Closed. New orders are blocked.' : 'Business set to Open.')
   }
 
   return (
     <section>
-      <PageHeader
-        id="S12"
-        screenName="Vendor dashboard"
-        eyebrow="Business workspace"
-        title={ownVendor.name}
-        subtitle="Your business activity and shortcuts in one workspace."
-      />
+      {header(vendor.name)}
 
       <div className="metrics">
         <Metric label="Pending requests" value={counts.pending} note="Needs your response" to="/vendor/requests?status=pending" />
@@ -81,7 +98,7 @@ export default function VendorDashboard() {
           </Link>
         </div>
         {recent.length ? (
-          <RequestTable requests={recent} users={data.users} caption="Most recent requests" />
+          <RequestTable requests={recent} caption="Most recent requests" />
         ) : (
           <EmptyState title="No requests yet" message="New orders, appointments and pickups for your business will appear here." />
         )}
@@ -92,8 +109,8 @@ export default function VendorDashboard() {
           title={isOpen ? 'Set business to Closed?' : 'Set business to Open?'}
           message={
             isOpen
-              ? `${ownVendor.name} will stop accepting new orders and bookings. Existing requests are not changed.`
-              : `${ownVendor.name} will accept new orders and bookings again.`
+              ? `${vendor.name} will stop accepting new orders and bookings. Existing requests are not changed.`
+              : `${vendor.name} will accept new orders and bookings again.`
           }
           confirmLabel={isOpen ? 'Set Closed' : 'Set Open'}
           danger={isOpen}
