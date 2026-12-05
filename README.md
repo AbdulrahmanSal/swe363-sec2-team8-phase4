@@ -674,7 +674,24 @@ The admin screens (S17, S18, S20–S23) live in `src/features/admin/` and `src/p
 
 ## Working with data
 
-Pages never import mock data directly. Use the two hooks:
+**Phase 5: screens load data from the API.** Each area has a module in `src/api/` with one function per endpoint (`auth.js`, `public.js`, `requests.js`, `events.js`), built on `apiFetch` in `src/api/client.js`. Load data with the `useApi` hook and show the server's `fields` errors beside the form inputs:
+
+```jsx
+import { listRequests } from '../../api/requests.js'
+import useApi from '../../hooks/useApi.js'
+
+const { data, loading, error, reload } = useApi((signal) => listRequests({ type: 'barber' }, signal), [])
+```
+
+| Screens | API module |
+|---|---|
+| S01–S05 (login, profile, feed, directory, vendor profile) | `src/api/auth.js`, `src/api/public.js` |
+| S06–S10 (orders, barber booking and reschedule, laundry, My Requests, request detail for visitor and vendor) | `src/api/requests.js` |
+| S11 (club events) | `src/api/events.js` |
+
+Screens not yet switched to the API still use the Phase 4 store described below.
+
+**Phase 4 store.** Pages never import mock data directly. Use the two hooks:
 
 ```jsx
 import { useAuth } from '../../context/AuthContext.jsx'
