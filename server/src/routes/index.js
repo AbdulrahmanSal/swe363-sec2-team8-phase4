@@ -8,6 +8,7 @@ import authRoutes from './auth.routes.js'
 import requestRoutes from './request.routes.js'
 import eventRoutes from './event.routes.js'
 import vendorRoutes from './vendor.routes.js'
+import categoryRoutes from './category.routes.js'
 
 const router = Router()
 
@@ -21,6 +22,7 @@ router.use('/auth', authRoutes) // Abdulrahman: register, login, profile
 router.use('/requests', requestRoutes) // Abdulrahman: orders, barber bookings, laundry, status changes
 router.use('/events', eventRoutes) // Abdulrahman: club event submissions by club representatives
 router.use('/vendor', vendorRoutes) // Khaled: vendor workspace (profile, open/closed, dashboard, offerings, offers)
+router.use('/admin/categories', categoryRoutes) // Khaled: directory categories (S19); keep above the '/admin' line
 
 // Teammates: add your routers here, for example
 // router.use('/vendors', vendorRoutes)   // Mohammed (public) / Khaled (vendor management)
