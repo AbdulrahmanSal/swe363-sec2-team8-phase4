@@ -1,44 +1,61 @@
 import { useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
-import { useAuth } from '../../context/AuthContext.jsx'
-import { useData } from '../../context/DataContext.jsx'
+import { createAppointment, getBarberSlots, getRequest, rescheduleAppointment } from '../../api/requests.js'
 import { PageHeader, FormField, EmptyState, Modal, SuccessModal, ErrorSummary } from '../../components/common/index.js'
+import useApi from '../../hooks/useApi.js'
 import useNow from '../../hooks/useNow.js'
 import { fmt, money, ms, riyadhDate, riyadhTime } from '../../utils/format.js'
-import { slotsFor, isSlotTaken, isFutureSlot, hoursFor } from '../../utils/booking.js'
+import { isFutureSlot, hoursFor } from '../../utils/booking.js'
 import { canReschedule } from '../../utils/requestStatus.js'
-import { serviceVendor } from './requestHelpers.js'
+import { toErrors, useServiceVendor } from './requestHelpers.js'
 
 const BOOKING_WINDOW_DAYS = 30
 
 /**
  * S07 · Barber booking (VIS05) — also the reschedule screen (?reschedule=APT-1003).
- * 30-minute slots inside the day's opening hours; slots held by Pending or Accepted bookings
- * and past slots are disabled. The slot is checked again on submit (NFR05).
+ * 30-minute slots inside the day's opening hours come from GET /api/requests/barber-slots; slots held
+ * by Pending or Accepted bookings and past slots are disabled. The server checks the slot again on
+ * submit and a unique index stops double booking (NFR05), so a lost race shows "That slot was just booked".
  */
 export default function BarberBooking() {
-  const { vendorId } = useParams()
+  const vendorId = useParams().vendorId?.toLowerCase()
   const [params] = useSearchParams()
   const rescheduleId = params.get('reschedule')
-  const { user } = useAuth()
-  const { data, bookAppointment, rescheduleAppointment } = useData()
   const now = useNow()
 
-  const original = rescheduleId ? data.requests.find((r) => r.id === rescheduleId) : null
-  const { vendor, problem } = serviceVendor(data, vendorId, 'barber')
-  const services = vendor ? data.offerings.filter((o) => o.vendorId === vendor.id && !o.removed && o.available) : []
+  const shop = useServiceVendor(vendorId, 'barber')
+  const { vendor, problem } = shop
+  // When rescheduling, the server only returns the appointment if it belongs to this visitor.
+  const originalLoad = useApi((signal) => (rescheduleId ? getRequest(rescheduleId, signal) : Promise.resolve(null)), [rescheduleId])
+  const original = originalLoad.data?.request ?? null
+  const services = shop.offerings.filter((o) => !o.removed && o.available)
 
-  const [serviceId, setServiceId] = useState(() => original?.serviceId ?? services.at(0)?.id ?? '')
-  // Rescheduling opens on the day of the current appointment; a new booking opens on tomorrow.
-  const [date, setDate] = useState(() => (original ? riyadhDate(0, ms(original.slot)) : riyadhDate(1)))
+  const [pickedService, setServiceId] = useState('')
+  const [pickedDate, setDate] = useState('')
   const [slot, setSlot] = useState('')
   const [step, setStep] = useState(null) // null | 'missing' | 'review'
   const [errors, setErrors] = useState({})
   const [done, setDone] = useState(null)
+  const [busy, setBusy] = useState(false)
+
+  // Until the visitor picks something: the original service, or the first one.
+  const serviceId = pickedService || original?.serviceId || services.at(0)?.id || ''
+  // Rescheduling opens on the day of the current appointment; a new booking opens on tomorrow.
+  const date = pickedDate || (original ? riyadhDate(0, ms(original.slot)) : riyadhDate(1))
+  const slotLoad = useApi((signal) => (vendor ? getBarberSlots(vendor.id, date, signal) : Promise.resolve(null)), [vendor?.id, date])
+
+  if (shop.loading || originalLoad.loading) {
+    return (
+      <>
+        <PageHeader id="S07" screenName="Barber booking" title="Book a barber appointment" />
+        <p role="status">Loading booking…</p>
+      </>
+    )
+  }
 
   const rescheduleProblem =
     rescheduleId &&
-    (!original || original.visitorId !== user?.id || original.vendorId !== vendorId
+    (!original || original.type !== 'barber' || original.vendorId !== vendor?.id
       ? 'This appointment could not be found.'
       : !canReschedule(original, now)
         ? 'This appointment can no longer be rescheduled.'
@@ -63,11 +80,12 @@ export default function BarberBooking() {
 
   const service = services.find((s) => s.id === serviceId)
   const dayHours = hoursFor(vendor, date)
-  const slots = slotsFor(vendor, date).map((s) => ({
-    value: s,
-    taken: isSlotTaken(data.requests, vendor.id, s, original?.id),
-    past: !isFutureSlot(s, now),
-    current: s === original?.slot,
+  const slots = (slotLoad.data?.slots ?? []).map((s) => ({
+    value: s.slot,
+    current: s.slot === original?.slot,
+    past: !isFutureSlot(s.slot, now),
+    // Held by another Pending/Accepted appointment (the server marks past slots unavailable too).
+    taken: !s.available && s.slot !== original?.slot && isFutureSlot(s.slot, now),
   }))
 
   const pickDate = (value) => {
@@ -81,17 +99,23 @@ export default function BarberBooking() {
     setStep(service && chosen && !chosen.taken && !chosen.past && !chosen.current ? 'review' : 'missing')
   }
 
-  const submit = () => {
-    const result = original
-      ? rescheduleAppointment({ user, requestId: original.id, slot })
-      : bookAppointment({ user, vendorId: vendor.id, serviceId, slot })
-    if (!result.ok) {
-      setErrors(result.errors)
-      return
+  const submit = async () => {
+    setBusy(true)
+    try {
+      const { request } = original
+        ? await rescheduleAppointment(original.code, slot)
+        : await createAppointment({ vendorId: vendor.id, serviceId, slot })
+      setStep(null)
+      setSlot('')
+      setDone(request)
+      if (original) originalLoad.reload()
+    } catch (error) {
+      setErrors(toErrors(error))
+    } finally {
+      setBusy(false)
+      // Someone may have taken a slot meanwhile: show the current availability.
+      slotLoad.reload()
     }
-    setStep(null)
-    setSlot('')
-    setDone(result.request)
   }
 
   return (
@@ -99,10 +123,10 @@ export default function BarberBooking() {
       <PageHeader
         id="S07"
         screenName="Barber booking"
-        title={original ? `Reschedule ${original.id}` : 'Book a barber appointment'}
+        title={original ? `Reschedule ${original.code}` : 'Book a barber appointment'}
         subtitle={`${vendor.name} · One 30-minute appointment per slot. Payment at the barbershop.`}
         actions={
-          <Link to={original ? `/requests/${original.id}` : `/vendors/${vendor.id}`} className="button small">
+          <Link to={original ? `/requests/${original.code}` : `/vendors/${vendor.id}`} className="button small">
             {original ? '← Request' : '← Business'}
           </Link>
         }
@@ -139,7 +163,16 @@ export default function BarberBooking() {
 
           <h3>Choose an available slot</h3>
           <p className="tiny muted">Times are in Asia/Riyadh. Crossed-out slots are past or reserved.</p>
-          {!dayHours || dayHours.closed || slots.length === 0 ? (
+          {slotLoad.loading && !slotLoad.data ? (
+            <p role="status">Loading slots…</p>
+          ) : slotLoad.error ? (
+            <div className="errorbox" role="alert">
+              {slotLoad.error.message}{' '}
+              <button type="button" className="small" onClick={slotLoad.reload}>
+                Try again
+              </button>
+            </div>
+          ) : !dayHours || dayHours.closed || slots.length === 0 ? (
             <EmptyState title="Closed on this day" message="Choose another date to see available slots." />
           ) : (
             <div className="slots" role="radiogroup" aria-label="Available time slots">
@@ -203,11 +236,11 @@ export default function BarberBooking() {
         onClose={() => setStep(null)}
         actions={
           <>
-            <button type="button" onClick={() => setStep(null)}>
+            <button type="button" onClick={() => setStep(null)} disabled={busy}>
               Cancel
             </button>
-            <button type="button" className="primary" onClick={submit}>
-              {original ? 'Confirm new time' : 'Submit booking'}
+            <button type="button" className="primary" onClick={submit} disabled={busy}>
+              {busy ? 'Saving…' : original ? 'Confirm new time' : 'Submit booking'}
             </button>
           </>
         }
@@ -233,8 +266,8 @@ export default function BarberBooking() {
       <SuccessModal
         open={Boolean(done)}
         title={original ? 'Appointment rescheduled' : 'Appointment requested'}
-        message={done && `${done.id} is Pending for ${fmt(done.slot)}. ${vendor.name} will accept or reject it.`}
-        detailsTo={done && `/requests/${done.id}`}
+        message={done && `${done.code} is Pending for ${fmt(done.slot)}. ${vendor.name} will accept or reject it.`}
+        detailsTo={done && `/requests/${done.code}`}
         onClose={() => setDone(null)}
       />
     </>

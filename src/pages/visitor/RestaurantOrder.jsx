@@ -1,28 +1,35 @@
 import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { useAuth } from '../../context/AuthContext.jsx'
-import { useData } from '../../context/DataContext.jsx'
+import { createOrder } from '../../api/requests.js'
 import { PageHeader, StatusBadge, EmptyState, Modal, SuccessModal, ErrorSummary } from '../../components/common/index.js'
 import { money } from '../../utils/format.js'
-import { serviceVendor } from './requestHelpers.js'
+import { toErrors, useServiceVendor } from './requestHelpers.js'
 
 const MAX_QTY = 20
 
 /**
  * S06 · Restaurant pickup order (VIS04)
  * Pick available items with + / −, review the order, submit. Payment happens at the restaurant.
- * Submitting re-checks availability and opening status in placeOrder() before anything is saved.
+ * The menu comes from GET /api/vendors/:id; submitting sends only item ids and quantities to
+ * POST /api/requests/orders, which re-checks availability and opening status and computes the total.
  */
 export default function RestaurantOrder() {
-  const { vendorId } = useParams()
-  const { user } = useAuth()
-  const { data, placeOrder } = useData()
+  const vendorId = useParams().vendorId?.toLowerCase()
+  const { vendor, offerings, loading, problem } = useServiceVendor(vendorId, 'restaurant')
   const [cart, setCart] = useState({}) // { offeringId: quantity }
   const [step, setStep] = useState(null) // null | 'empty' | 'review'
   const [errors, setErrors] = useState({})
   const [submitted, setSubmitted] = useState(null)
+  const [busy, setBusy] = useState(false)
 
-  const { vendor, problem } = serviceVendor(data, vendorId, 'restaurant')
+  if (loading) {
+    return (
+      <>
+        <PageHeader id="S06" screenName="Restaurant order" title="Pickup order" />
+        <p role="status">Loading menu…</p>
+      </>
+    )
+  }
   if (!vendor || problem) {
     return (
       <>
@@ -40,7 +47,7 @@ export default function RestaurantOrder() {
     )
   }
 
-  const menu = data.offerings.filter((o) => o.vendorId === vendor.id && !o.removed)
+  const menu = offerings
   const lines = menu.filter((o) => cart[o.id] > 0).map((o) => ({ ...o, qty: cart[o.id] }))
   const total = lines.reduce((sum, l) => sum + l.price * l.qty, 0)
 
@@ -52,15 +59,21 @@ export default function RestaurantOrder() {
     setStep(lines.length ? 'review' : 'empty')
   }
 
-  const submit = () => {
-    const result = placeOrder({ user, vendorId: vendor.id, cart })
-    if (!result.ok) {
-      setErrors(result.errors)
-      return
+  const submit = async () => {
+    setBusy(true)
+    try {
+      const { request } = await createOrder({
+        vendorId: vendor.id,
+        items: lines.map((l) => ({ offeringId: l.id, qty: l.qty })),
+      })
+      setStep(null)
+      setCart({})
+      setSubmitted(request)
+    } catch (error) {
+      setErrors(toErrors(error))
+    } finally {
+      setBusy(false)
     }
-    setStep(null)
-    setCart({})
-    setSubmitted(result.request)
   }
 
   return (
@@ -153,11 +166,11 @@ export default function RestaurantOrder() {
         onClose={() => setStep(null)}
         actions={
           <>
-            <button type="button" onClick={() => setStep(null)}>
+            <button type="button" onClick={() => setStep(null)} disabled={busy}>
               Cancel
             </button>
-            <button type="button" className="primary" onClick={submit}>
-              Submit order
+            <button type="button" className="primary" onClick={submit} disabled={busy}>
+              {busy ? 'Submitting…' : 'Submit order'}
             </button>
           </>
         }
@@ -183,8 +196,8 @@ export default function RestaurantOrder() {
       <SuccessModal
         open={Boolean(submitted)}
         title="Order submitted"
-        message={submitted && `Order ${submitted.id} is Pending. ${vendor.name} will confirm it shortly.`}
-        detailsTo={submitted && `/requests/${submitted.id}`}
+        message={submitted && `Order ${submitted.code} is Pending. ${vendor.name} will confirm it shortly.`}
+        detailsTo={submitted && `/requests/${submitted.code}`}
         onClose={() => setSubmitted(null)}
       />
     </>
