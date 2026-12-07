@@ -27,3 +27,14 @@ _Fill in per the earlier submissions._
 | Ibrahim Alrashaid | ChatGPT (Codex) | Phase 5 admin scope: AI-assisted design and implementation of 22 Express admin endpoints, Zod validators, Mongoose service logic using existing models, protected route/controller layer, admin API adapter and six-screen integration preserving the KFUPM layout, frontend and backend tests, Postman examples, and documentation. Verified 59 frontend tests, 111 backend unit/HTTP-contract tests, ESLint and production build. HTTP/service tests mock persistence; real MongoDB integration was blocked by the execution environment and must be run before merge. Shared API-based AuthContext and full browser end-to-end verification remain dependencies; no deployment, signatures, PR, remote push, completed evidence ZIP or real-database test run is claimed. Full conversation must be exported by the team. No real database URI, JWT secret or .env contents were shared. | `server/src/{validators/admin.schemas.js,services/admin.service.js,controllers/admin.controller.js,routes/admin.routes.js,routes/index.js}`, `server/tests/{api/admin.test.js,unit/admin*.test.js}`, `src/api/admin.js`, `src/features/admin/{AdminBridge.jsx,AdminWorkspace.jsx,useAdminData.js,components.jsx}`, `src/pages/admin/{AdminDashboard,VendorAccounts,OfficialContent,ClubPermissions,EventReview}.jsx`, `tests/{admin.test.jsx,admin-client.test.js,integration.test.jsx}`, `docs/postman/Ibrahim-Admin.postman_collection.json`, `docs/IBRAHIM_PHASE5_HANDOFF.md`, `README.md`, `AI_USAGE.md` |
 
 > Each member fills in their own row. Never paste database connection strings, API keys or `.env` content into AI tools or into the conversation logs; redact them as `[REDACTED]`.
+
+## Phase 6 – Deployment
+
+| Member | AI tool | Used for | Files or deliverables affected |
+|---|---|---|---|
+| Mohammed Shublaq | ChatGPT (Codex) | Deployment guidance for Netlify, Render and MongoDB Atlas; preparing the frontend build with the live API URL; database seeding and release helpers; shared Postman integration; checking live HTTPS, CORS, public API responses, visitor authentication and deep links; preparing Phase 6 disclosure and evidence. Work took place on 5 and 7 December 2026. | Deployed frontend, production configuration entered privately in hosting dashboards, deployment artifacts, README.md, AI_USAGE.md, and Phase 6 submission materials. |
+
+Live frontend: https://subtle-profiterole-05f7df.netlify.app
+Live API: https://kfupm-mall-hub-team8-phase5.onrender.com/api
+
+Deployment work was performed during the Phase 5 conversation and is also declared here for Phase 6. Include that full conversation and the reused deployment artifacts in the Phase 6 evidence. Each other member must report any AI assistance used for their Phase 6 contribution, including the video, and sign their individual declaration.
